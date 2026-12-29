@@ -12,16 +12,20 @@ firmware without a board. One author. (inferred: README.md, git log)
    guards against simavr doing so)
 3. The build is reproducible with nothing installed for simavr. (inferred:
    pinned commit in CMakeLists.txt)
+4. It works on macOS as well as Linux; only Linux has been run so far.
+   (confirmed by user, 2026-12-29)
 
 ## Principles
 - `src/UnoEmulator.h` is the whole interface. (stated: README.md)
 - Errors reach the caller as exceptions. (inferred: constructor, pin checks)
+- `UnoEmulator` is to be split: pins, serial, events and measurements should
+  not stay in one class. (confirmed by user, 2026-12-29)
 
 ## Accepted trade-offs
-- One class holds pins, serial, events and measurements: it is small.
+- None.
 
 ## Not worth reviewing
 - `vendor/`
 
 ## Open questions
-- None.
+- The order of drivers 1 to 3 is assumed, not confirmed.
