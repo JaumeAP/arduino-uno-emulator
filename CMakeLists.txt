@@ -1,0 +1,75 @@
+# The library uno_emulator and the program run-uno. simavr is downloaded at the
+# version below and only the ATmega328P of it is compiled, so nothing has to be
+# installed for it.
+cmake_minimum_required(VERSION 3.18)
+project(arduino_uno_emulator LANGUAGES C CXX)
+
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE Release)
+endif()
+
+# The avr-gcc headers that describe the chip.
+find_path(AVR_INCLUDE avr/iom328p.h
+    PATHS "$ENV{HOME}/.platformio/packages/toolchain-atmelavr/avr/include" /usr/lib/avr/include
+    NO_DEFAULT_PATH DOC "Include folder of avr-gcc's C library")
+if(NOT AVR_INCLUDE)
+    message(FATAL_ERROR "avr/iom328p.h not found: install PlatformIO's atmelavr platform or avr-libc, "
+        "or give its folder with -DAVR_INCLUDE=")
+endif()
+
+include(FetchContent)
+FetchContent_Declare(simavr
+    GIT_REPOSITORY https://github.com/buserror/simavr.git
+    GIT_TAG f44723e8c42431136d5b4de81f789ded56d7e8fa # v1.8
+    SOURCE_SUBDIR none) # it has no CMake of its own
+FetchContent_MakeAvailable(simavr)
+
+set(sim ${simavr_SOURCE_DIR}/simavr/sim)
+set(cores ${simavr_SOURCE_DIR}/simavr/cores)
+file(GLOB simavr_sources ${sim}/avr_*.c ${sim}/sim_*.c)
+list(REMOVE_ITEM simavr_sources ${sim}/sim_dwarf.c) # debug information, needs libdwarf
+
+# What simavr's Makefile generates: the list of the chips that are compiled.
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/config/sim_core_config.h
+"#pragma once
+#define CONFIG_SIMAVR_VERSION \"1.8\"
+#define CONFIG_MEGA328 1
+")
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/config/sim_core_decl.h
+"#pragma once
+#include \"sim_core_config.h\"
+extern avr_kind_t mega328;
+extern avr_kind_t * avr_kind[];
+#ifdef AVR_KIND_DECL
+avr_kind_t * avr_kind[] = { &mega328, NULL };
+#endif
+")
+
+add_library(simavr STATIC ${simavr_sources} ${cores}/sim_mega328.c ${cores}/sim_megax8.c)
+set_target_properties(simavr PROPERTIES C_STANDARD 99)
+target_include_directories(simavr SYSTEM PUBLIC ${sim} ${CMAKE_CURRENT_BINARY_DIR}/config)
+target_compile_options(simavr PRIVATE -w)
+# After every other folder: the chip's headers, and not the C library's.
+target_compile_options(simavr PRIVATE "SHELL:-idirafter \"${AVR_INCLUDE}\"")
+
+add_library(uno_emulator STATIC src/UnoEmulator.cpp)
+target_compile_features(uno_emulator PUBLIC cxx_std_17)
+target_include_directories(uno_emulator PUBLIC src)
+target_compile_options(uno_emulator PRIVATE -Wall -Wextra)
+target_link_libraries(uno_emulator PUBLIC simavr)
+
+add_executable(run-uno src/run-uno.cpp)
+target_compile_options(run-uno PRIVATE -Wall -Wextra)
+target_link_libraries(run-uno PRIVATE uno_emulator)
+
+# The test needs PlatformIO, to compile its sketch.
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    enable_testing()
+    add_executable(uno_test tests/uno_test.cpp)
+    target_compile_options(uno_test PRIVATE -Wall -Wextra)
+    target_link_libraries(uno_test PRIVATE uno_emulator)
+    add_test(NAME sketch COMMAND pio run -s -d ${CMAKE_CURRENT_SOURCE_DIR}/tests/sketch)
+    add_test(NAME uno COMMAND uno_test ${CMAKE_CURRENT_SOURCE_DIR}/tests/sketch/.pio/build/uno/firmware.hex)
+    set_tests_properties(sketch PROPERTIES FIXTURES_SETUP sketch)
+    set_tests_properties(uno PROPERTIES FIXTURES_REQUIRED sketch TIMEOUT 60)
+endif()
