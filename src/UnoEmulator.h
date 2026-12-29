@@ -23,7 +23,8 @@ public:
     static constexpr uint32_t CPU_HZ = 16000000;
     static constexpr int A0 = 14; // the pin numbers are Arduino's: 0 to 19
 
-    // Throws std::runtime_error if the file cannot be read.
+    // Throws std::runtime_error if the file cannot be read, or is not a whole
+    // .hex file.
     explicit UnoEmulator(const std::string &hexFile);
     ~UnoEmulator();
     UnoEmulator(const UnoEmulator &) = delete;
