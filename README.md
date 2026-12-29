@@ -46,7 +46,7 @@ With PlatformIO too:
 cmake -S . -B build && cmake --build build && ctest --test-dir build --output-on-failure
 ```
 
-It has been run on Linux only, not on macOS yet.
+CI runs it on Linux and macOS.
 
 ## Not there
 

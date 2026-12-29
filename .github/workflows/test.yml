@@ -10,15 +10,18 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - name: Install the AVR headers and PlatformIO
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y avr-libc
-          pipx install platformio
+      - name: Install PlatformIO
+        run: pipx install platformio
+      - name: Compile the test sketch, which also installs the AVR headers
+        run: pio run -d tests/sketch
       - name: Build
-        run: cmake -S . -B build && cmake --build build -j
+        run: cmake -S . -B build && cmake --build build -j4
       - name: Test
         run: ctest --test-dir build --output-on-failure
