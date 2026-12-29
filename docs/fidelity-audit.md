@@ -16,7 +16,7 @@ with a physical board.
 | 6 | EEPROM write | 3.4 ms busy | instant | `avr_eeprom.c` clears `EEPE` at once |
 | 7 | Power-down sleep | timers stop | Timer0 wakes the chip | sleep modes not modelled |
 | 8 | `PRR` | stops the peripheral | Timer0 keeps counting | not modelled |
-| 9 | Temperature sensor | about 350 | 0 | no input, not exposed |
+| 9 | Temperature sensor | about 300 (314 mV at 25 C) | 0 | no input, not exposed |
 
 Upstream simavr (`56ceb63`, 42 commits later) still has 4, 5 and 6 and has no
 change in the timer code.
@@ -57,6 +57,9 @@ ATmega16U2 USB chip as hardware.
 2. **PWM**: rows 1 and 2.
 3. **Power**: rows 7 and 8.
 4. **Board**: reset, power cycle, EEPROM, temperature, bootloader, clock.
+
+Step 0 is `tests/conformance`, run by `ctest`: a difference in the tables above is
+marked known there, and the mark goes when it is fixed.
 
 simavr fixes would live as patch files in this repository, applied by
 `FetchContent`, and be offered upstream.

@@ -73,4 +73,14 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     add_test(NAME uno COMMAND uno_test ${CMAKE_CURRENT_SOURCE_DIR}/tests/sketch/.pio/build/uno/firmware.hex)
     set_tests_properties(sketch PROPERTIES FIXTURES_SETUP sketch)
     set_tests_properties(uno PROPERTIES FIXTURES_REQUIRED sketch TIMEOUT 60)
+
+    # The emulator against what a real UNO does: docs/fidelity-audit.md.
+    add_executable(conformance_test tests/conformance_test.cpp)
+    target_compile_options(conformance_test PRIVATE -Wall -Wextra)
+    target_link_libraries(conformance_test PRIVATE uno_emulator)
+    add_test(NAME conformance_sketch COMMAND pio run -s -d ${CMAKE_CURRENT_SOURCE_DIR}/tests/conformance)
+    add_test(NAME conformance
+        COMMAND conformance_test ${CMAKE_CURRENT_SOURCE_DIR}/tests/conformance/.pio/build/uno/firmware.hex)
+    set_tests_properties(conformance_sketch PROPERTIES FIXTURES_SETUP conformance)
+    set_tests_properties(conformance PROPERTIES FIXTURES_REQUIRED conformance TIMEOUT 120)
 endif()

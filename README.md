@@ -47,6 +47,7 @@ cmake -S . -B build && cmake --build build && ctest --test-dir build --output-on
 ```
 
 CI runs it on Linux and macOS.
+Where the emulator differs from a real UNO: `docs/fidelity-audit.md`.
 
 ## Not there
 
