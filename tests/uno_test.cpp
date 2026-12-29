@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <stdexcept>
 #include <string>
 
@@ -27,6 +28,27 @@ int main(int argc, char **argv)
     try { UnoEmulator none("missing.hex"); }
     catch (const std::runtime_error &) { refused = true; }
     check(refused, "a missing file is refused");
+
+    // A damaged file must neither end this program nor load in part.
+    std::ifstream good(argv[1]);
+    std::string first;
+    std::getline(good, first);
+    const std::string damaged[] = {
+        ":garbage\n",                 // not hexadecimal
+        ":00000001FF\n",              // no data
+        first + "\n:zz\n",             // damaged after good data
+        first + "\n",                  // cut short: no end record
+        first + "\n:0100000000FE\n",   // wrong checksum
+    };
+    for (const std::string &content : damaged)
+    {
+        std::ofstream("damaged.hex") << content;
+        refused = false;
+        try { UnoEmulator none("damaged.hex"); }
+        catch (const std::runtime_error &) { refused = true; }
+        check(refused, "a damaged file is refused", content);
+    }
+    std::remove("damaged.hex");
 
     UnoEmulator board(argv[1]);
     std::string out;
