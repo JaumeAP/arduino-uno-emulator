@@ -77,8 +77,8 @@ interrupts from simavr's pending queue.
 
 CMake 3.18+ builds `uno_emulator` and `run-uno`. When built on its own, `ctest`
 compiles `tests/sketch` with PlatformIO (`atmelavr@5.1.0`) and runs `uno_test`
-on the result. Consumers use `FetchContent` (`README.md`). The repository has no
-CI configuration.
+on the result. Consumers use `FetchContent` (`README.md`).
+`.github/workflows/test.yml` does both on pull requests and pushes to `main`.
 
 ## Unknowns
 

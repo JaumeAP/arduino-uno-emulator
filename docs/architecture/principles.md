@@ -24,4 +24,4 @@ firmware without a board. One author. (inferred: README.md, git log)
 - `vendor/`
 
 ## Open questions
-- Should CI run the tests on every push? (not decided)
+- None.
