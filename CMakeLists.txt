@@ -52,7 +52,8 @@ target_compile_options(simavr PRIVATE -w)
 # After every other folder: the chip's headers, and not the C library's.
 target_compile_options(simavr PRIVATE "SHELL:-idirafter \"${AVR_INCLUDE}\"")
 
-add_library(uno_emulator STATIC src/UnoEmulator.cpp)
+add_library(uno_emulator STATIC src/UnoEmulator.cpp src/HexFile.cpp src/UnoEvents.cpp
+    src/UnoMeasurements.cpp src/UnoPins.cpp src/UnoSerial.cpp)
 target_compile_features(uno_emulator PUBLIC cxx_std_17)
 target_include_directories(uno_emulator PUBLIC src)
 target_compile_options(uno_emulator PRIVATE -Wall -Wextra)

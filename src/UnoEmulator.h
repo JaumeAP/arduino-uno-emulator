@@ -2,14 +2,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
-#include <array>
 #include <cstdint>
-#include <deque>
 #include <functional>
-#include <list>
 #include <string>
 
 #include <sim_avr.h>
+
+#include "UnoClock.h"
+#include "UnoEvents.h"
+#include "UnoMeasurements.h"
+#include "UnoPins.h"
+#include "UnoSerial.h"
 
 // An Arduino UNO R3 that runs a compiled program, a .hex file, one instruction
 // at a time. What is wired to the board is up to the program that uses this:
@@ -20,7 +23,7 @@
 class UnoEmulator
 {
 public:
-    static constexpr uint32_t CPU_HZ = 16000000;
+    static constexpr uint32_t CPU_HZ = UNO_CPU_HZ;
     static constexpr int A0 = 14; // the pin numbers are Arduino's: 0 to 19
 
     // Throws std::runtime_error if the file cannot be read, or is not a whole
@@ -37,8 +40,8 @@ public:
 
     // Calls `event` at that time with the time. It returns the time of its
     // next call, or a negative number not to be called again.
-    using Event = std::function<double(double now)>;
-    void at(double time, Event event);
+    using Event = UnoEvents::Event;
+    void at(double time, Event event) { events.at(time, std::move(event)); }
 
     // -------------------------
     // PINS
@@ -46,25 +49,25 @@ public:
 
     // Wires a pin to 5 V or to GND. A pin never set is in the air, where its
     // pull-up counts.
-    void setPin(int pin, bool high);
-    bool pin(int pin) const;
-    bool isOutput(int pin) const;
-    bool hasPullUp(int pin) const;
+    void setPin(int pin, bool high) { pins.set(pin, high); }
+    bool pin(int pin) const { return pins.level(pin); }
+    bool isOutput(int pin) const { return pins.isOutput(pin); }
+    bool hasPullUp(int pin) const { return pins.hasPullUp(pin); }
     // Called when the level of a pin changes, whoever changes it.
-    void onPin(int pin, std::function<void(bool high)> callback);
+    void onPin(int pin, std::function<void(bool high)> callback) { pins.watch(pin, std::move(callback)); }
     // `input` is 0 for A0, and so on.
-    void setAnalog(int input, double volts);
+    void setAnalog(int input, double volts) { pins.setAnalog(input, volts); }
 
     // -------------------------
     // SERIAL PORT
     // -------------------------
 
-    void onSerial(std::function<void(uint8_t byte)> callback) { serialCallback = std::move(callback); }
+    void onSerial(std::function<void(uint8_t byte)> callback) { serial.onByte(std::move(callback)); }
     // Goes out as fast as the port of the program takes it. What is waiting is
     // lost in a restart.
-    void sendSerial(const std::string &bytes);
+    void sendSerial(const std::string &bytes) { serial.send(bytes); }
     // The rate the program set, which is not exactly the one it asked for.
-    double baudRate() const;
+    double baudRate() const { return serial.baudRate(); }
 
     // -------------------------
     // RESTARTS AND FAULTS
@@ -87,55 +90,28 @@ public:
 
     // The longest run of RAM that nothing has written to since power-on: what
     // is left between the variables and the stack.
-    int untouchedRam() const;
+    int untouchedRam() const { return measurements.untouchedRam(); }
     // The longest the program has kept interrupts off, once
     // measureInterruptsOff() has been called and until the next restart.
-    double longestInterruptsOffUs() const { return longestOffUs; }
-    void measureInterruptsOff() { measuringOff = true; }
+    double longestInterruptsOffUs() const { return measurements.longestInterruptsOffUs(); }
+    void measureInterruptsOff() { measurements.measureInterruptsOff(); }
 
     // simavr's own chip, for what is not here, such as its I2C and SPI.
     avr_t *chip() { return avr; }
 
 private:
-    struct Scheduled
-    {
-        UnoEmulator *board;
-        Event event;
-        avr_cycle_count_t next;
-    };
-    struct PinWatch
-    {
-        std::function<void(bool)> callback;
-    };
-
-    static avr_cycle_count_t onEvent(avr_t *, avr_cycle_count_t when, void *param);
-    static void onSerialByte(avr_irq_t *, uint32_t value, void *param);
-    static void onSerialReady(avr_irq_t *, uint32_t value, void *param);
-    static void onSerialFull(avr_irq_t *, uint32_t value, void *param);
-
-    void schedule(Scheduled &scheduled);
     void started();
-    void flushSerial();
-    void watchInterrupts();
-    avr_irq_t *pinIrq(int pin) const;
 
     avr_t *avr = nullptr;
-    std::list<Scheduled> events;
-    std::list<PinWatch> pinWatches;
-    std::array<int8_t, 20> driven;
-
-    std::function<void(uint8_t)> serialCallback;
+    UnoEvents events;
+    UnoPins pins;
+    UnoSerial serial;
+    UnoMeasurements measurements;
     std::function<void()> startCallback;
-    std::deque<uint8_t> toSend;
-    bool serialReady = false, flushing = false;
 
     int starts = 0;
     bool atStart = false;
     avr_flashaddr_t hungAt = 0;
     bool hung = false;
     uint8_t replaced[2] = {};
-
-    bool measuringOff = false, off = false;
-    avr_cycle_count_t offSince = 0;
-    double longestOffUs = 0;
 };
