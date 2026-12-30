@@ -427,6 +427,16 @@ int main(int argc, char **argv)
         std::remove("ivsel.hex");
     }
 
+    // The crystal takes 16384 of its own cycles to start, whatever CLKPR says:
+    // power-down with the clock divided by 8, woken by the watchdog after 16 ms.
+    {
+        std::ofstream("startup.hex") << ":100000000C9434000000000000000000000000001C\n:100010000000000000000000189500000000000033\n:1000200000000000000000000000000000000000D0\n:1000300000000000000000000000000000000000C0\n:1000400000000000000000000000000000000000B0\n:1000500000000000000000000000000000000000A0\n:10006000000000000000000000E80093610003E0D1\n:100070000093610000E40093600005E003BF789402\n:0800800088950AE50EBB00C0E3\n:00000001FF\n";
+        UnoEmulator divided("startup.hex");
+        divided.runUntil(0.020);
+        check(divided.read(0x3E) == 0x5A, "CLKPR does not slow the start of the crystal");
+        std::remove("startup.hex");
+    }
+
     // simavr stops at an empty line of a .hex.
     {
         std::ofstream("blank.hex") << ":02000000FFCF30\n\n:02000200A895BF\n:00000001FF\n";

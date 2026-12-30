@@ -1,8 +1,16 @@
 diff --git a/simavr/sim/avr_adc.c b/simavr/sim/avr_adc.c
-index 425d5d3..2ddb815 100644
+index 425d5d3..2d76919 100644
 --- a/simavr/sim/avr_adc.c
 +++ b/simavr/sim/avr_adc.c
-@@ -134,7 +134,9 @@ avr_adc_convert(struct avr_t * avr, avr_cycle_count_t when, void * param)
+@@ -33,6 +33,7 @@ avr_adc_int_raise(
+ 	if (avr_regbit_get(avr, p->aden)) {
+ 		if (!p->read_status) {
+ 			/* Update I/O registers. */
++			p->held = p->result;
+ 			avr_core_watch_write(avr, p->r_adcl, p->result & 0xff);
+ 			avr_core_watch_write(avr, p->r_adch, p->result >> 8);
+ 		}
+@@ -134,7 +135,9 @@ avr_adc_convert(struct avr_t * avr, avr_cycle_count_t when, void * param)
                                  clipped = 0x1ff;
                  }
          } else {
@@ -13,7 +21,52 @@ index 425d5d3..2ddb815 100644
              if (reg < 0 || reg > (int32_t)0x3ff)
                  clipped = 0x3ff;
          }
-@@ -222,13 +224,9 @@ avr_adc_configure_trigger(
+@@ -146,7 +149,7 @@ avr_adc_convert(struct avr_t * avr, avr_cycle_count_t when, void * param)
+ 		reg = clipped;
+ 	}
+         reg &= 0x3ff;
+-	reg <<= shift;
++	(void)shift; // ADLAR counts when the result is read
+ //	printf("ADC to 9/10 bits %x shifted %d\n", reg, shift);
+         p->result = reg;
+ 
+@@ -165,6 +168,15 @@ avr_adc_convert(struct avr_t * avr, avr_cycle_count_t when, void * param)
+  * Otherwise, ADCL must be read first, then ADCH."
+  */
+ 
++// The registers hold the result right adjusted: ADLAR moves what is read, at
++// once, as on the chip.
++static uint16_t
++avr_adc_presented(
++		struct avr_t * avr, avr_adc_t * p)
++{
++	return avr_regbit_get(avr, p->adlar) ? p->held << 6 : p->held;
++}
++
+ static uint8_t
+ avr_adc_read_l(
+ 		struct avr_t * avr, avr_io_addr_t addr, void * param)
+@@ -172,7 +184,8 @@ avr_adc_read_l(
+ 	avr_adc_t * p = (avr_adc_t *)param;
+ 
+ 	p->read_status = 1; // Set the update interlock.
+-	return avr_core_watch_read(avr, addr);
++	avr_core_watch_read(avr, addr);
++	return avr_adc_presented(avr, p);
+ }
+ 
+ static uint8_t
+@@ -182,7 +195,8 @@ avr_adc_read_h(
+ 	avr_adc_t * p = (avr_adc_t *)param;
+ 
+         p->read_status = 0; // Clear the update interlock.
+-        return avr_core_watch_read(avr, addr);
++        avr_core_watch_read(avr, addr);
++        return avr_adc_presented(avr, p) >> 8;
+ }
+ 
+ static void
+@@ -222,13 +236,9 @@ avr_adc_configure_trigger(
  			case avr_adts_free_running: {
  				// do nothing at free running mode
  			}	break;
@@ -30,7 +83,7 @@ index 425d5d3..2ddb815 100644
  		}
  	} else {
  		// TODO: remove previously configured auto triggers
-@@ -307,8 +305,10 @@ avr_adc_write_adcsra(
+@@ -307,8 +317,10 @@ avr_adc_write_adcsra(
  			AVR_LOG(avr, LOG_TRACE, "ADC: starting at %uKHz\n",
                                  (avr->frequency >> div) / 13 / 100);
  		div = (1 << div);
@@ -42,7 +95,7 @@ index 425d5d3..2ddb815 100644
                  avr_cycle_timer_register(avr, div, avr_adc_convert, p);
                  p->current_extras.bipolar =
                          p->bin.reg && avr_regbit_get(avr, p->bin);
-@@ -360,6 +360,10 @@ avr_adc_irq_notify(
+@@ -360,6 +372,10 @@ avr_adc_irq_notify(
  						// write ADSC to ADCSRA
  
  						avr_adc_write_adcsra(avr, addr, val, param);
@@ -53,8 +106,16 @@ index 425d5d3..2ddb815 100644
  					}
  				}
  			}
+@@ -372,6 +388,7 @@ static void avr_adc_reset(avr_io_t * port)
+ {
+ 	avr_adc_t * p = (avr_adc_t *)port;
+ 
++	p->held = 0;
+ 	// stop ADC
+ 	avr_cycle_timer_cancel(p->io.avr, avr_adc_int_raise, p);
+ 	avr_regbit_clear(p->io.avr, p->adsc);
 diff --git a/simavr/sim/avr_adc.h b/simavr/sim/avr_adc.h
-index c9dbfa0..f4f1412 100644
+index c9dbfa0..0286787 100644
 --- a/simavr/sim/avr_adc.h
 +++ b/simavr/sim/avr_adc.h
 @@ -146,7 +146,7 @@ typedef struct avr_adc_t {
@@ -66,3 +127,11 @@ index c9dbfa0..f4f1412 100644
          struct {
                  unsigned int bipolar : 1;      // BIN bit.
                  unsigned int negate : 1;       // IPR bit.
+@@ -156,6 +156,7 @@ typedef struct avr_adc_t {
+         /* Buffered conversion result. */
+ 
+         uint16_t                result;
++        uint16_t                held; // what ADCH and ADCL show, right adjusted
+ } avr_adc_t;
+ 
+ void avr_adc_init(avr_t * avr, avr_adc_t * port);

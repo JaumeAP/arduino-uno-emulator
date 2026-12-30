@@ -99,6 +99,12 @@ void UnoSystem::refreshPorts()
     {
         avr_ioport_t *port = portOf(avr, name);
         port->pud = AVR_IO_REGBIT(MCUCR, 4);
+        if (name != 'B') // the analog pins, and those of the comparator
+        {
+            port->r_didr = name == 'C' ? DIDR0 : DIDR1;
+            port->didr_mask = name == 'C' ? 0x3F : 0x03;
+            port->didr_shift = name == 'C' ? 0 : 6;
+        }
         const auto &write = avr->io[AVR_DATA_TO_IO(port->r_port)].w;
         write.c(avr, port->r_port, avr->data[port->r_port], write.param);
     }

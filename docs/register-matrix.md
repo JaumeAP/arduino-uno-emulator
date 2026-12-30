@@ -26,8 +26,6 @@ Still different:
 - `OSCCAL` has no effect. The UNO runs on its resonator, and the register only
   trims the internal oscillator, which times EEPROM writes by an amount that the
   data sheet does not give.
-- A pin that `DIDR0` or `DIDR1` turns off still raises its pin change interrupt.
-- With `CLKPR` set, the start-up time on waking from sleep is not divided.
 
 ## Matrix
 
@@ -39,29 +37,29 @@ Still different:
 | `PORTC` | 28 | 00 | 7F | conformance |
 | `DDRD` | 2A | 00 | FF | conformance |
 | `PORTD` | 2B | 00 | FF | conformance |
-| `TIFR0` | 35 | 00 | 00 | not named |
+| `TIFR0` | 35 | 00 | 00 | conformance |
 | `TIFR1` | 36 | 00 | 00 | conformance |
 | `TIFR2` | 37 | 00 | 00 | conformance |
 | `PCIFR` | 3B | 00 | 00 | conformance, sketch |
 | `EIFR` | 3C | 00 | 00 | conformance |
 | `EIMSK` | 3D | 00 | 03 | conformance |
 | `GPIOR0` | 3E | 00 | FF | not named |
-| `EECR` | 3F | 00 | 3C | conformance |
+| `EECR` | 3F | 00 | 38 | conformance |
 | `EEDR` | 40 | 00 | FF | conformance |
 | `EEARL` | 41 | undefined | FF | conformance |
 | `EEARH` | 42 | undefined | 03 | conformance |
-| `GTCCR` | 43 | 00 | 83 | not named |
-| `TCCR0A` | 44 | 00 | F3 | not named |
-| `TCCR0B` | 45 | 00 | 0F | not named |
-| `TCNT0` | 46 | 00 | FF | not named |
-| `OCR0A` | 47 | 00 | FF | not named |
+| `GTCCR` | 43 | 00 | 83 | conformance |
+| `TCCR0A` | 44 | 00 | F3 | conformance |
+| `TCCR0B` | 45 | 00 | 0F | conformance |
+| `TCNT0` | 46 | 00 | FF | conformance |
+| `OCR0A` | 47 | 00 | FF | conformance |
 | `OCR0B` | 48 | 00 | FF | not named |
 | `GPIOR1` | 4A | 00 | FF | not named |
 | `GPIOR2` | 4B | 00 | FF | not named |
 | `SPCR` | 4C | 00 | FF | conformance |
 | `SPSR` | 4D | 00 | 01 | conformance |
-| `ACSR` | 50 | 00 | CF | sketch |
-| `SMCR` | 53 | 00 | 0F | not named |
+| `ACSR` | 50 | 00 | CF | conformance, sketch |
+| `SMCR` | 53 | 00 | 0F | conformance |
 | `MCUSR` | 54 | 01 | 01 | conformance, sketch |
 | `MCUCR` | 55 | 00 | not tested: timed sequences (`BODS`, `IVCE`) | conformance |
 | `SPL` | 5D | FF | FF | not named |
@@ -74,7 +72,7 @@ Still different:
 | `PCICR` | 68 | 00 | 07 | conformance, sketch |
 | `EICRA` | 69 | 00 | 0F | conformance |
 | `PCMSK0` | 6B | 00 | FF | conformance |
-| `PCMSK1` | 6C | 00 | 7F | not named |
+| `PCMSK1` | 6C | 00 | 7F | conformance |
 | `PCMSK2` | 6D | 00 | FF | sketch |
 | `TIMSK0` | 6E | 00 | 07 | conformance |
 | `TIMSK1` | 6F | 00 | 27 | conformance |
@@ -88,7 +86,7 @@ Still different:
 | `DIDR1` | 7F | 00 | 03 | not named |
 | `TCCR1A` | 80 | 00 | F3 | conformance |
 | `TCCR1B` | 81 | 00 | DF | conformance |
-| `TCCR1C` | 82 | 00 | 00 | not named |
+| `TCCR1C` | 82 | 00 | 00 | conformance |
 | `TWBR` | B8 | 00 | FF | not named |
 | `TWSR` | B9 | F8 | FB | conformance |
 | `TWAR` | BA | FE | FF | conformance |

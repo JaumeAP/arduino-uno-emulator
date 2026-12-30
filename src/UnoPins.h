@@ -54,6 +54,8 @@ private:
     void drive(int pin, bool high);
     void tellComparator(int pin);
     double millivolts(int pin) const;
+    static bool readByComparator(int pin);
+    static void onComparatorPin(avr_irq_t *irq, uint32_t value, void *param);
     static void onConversion(avr_irq_t *, uint32_t value, void *param);
 
     avr_t *avr = nullptr;

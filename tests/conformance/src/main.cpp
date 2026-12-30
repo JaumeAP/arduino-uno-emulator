@@ -579,6 +579,362 @@ static void chip()
     report(F("vectors_moved"), moved);
 }
 
+// Rules of the data sheet for single registers. All on pins that nothing
+// outside drives.
+static void rules()
+{
+    cli();
+    // The 16-bit registers of Timer1 share one TEMP for their high bytes.
+    TCCR1A = 0;
+    TCCR1B = 0;
+    TCNT1 = 0x1234;
+    TCNT1H = 0xAB; // alone, it goes no further than TEMP
+    const uint16_t alone = TCNT1;
+    OCR1AH = 0x56;
+    TCNT1L = 0x78; // takes the high byte that OCR1AH left
+    const uint16_t shared = TCNT1;
+    OCR1A = 0x1111;
+    OCR1AH = 0x22;
+    const uint16_t compare = OCR1A;
+    ICR1 = 0;
+    TCCR1B = _BV(WGM13) | _BV(WGM12); // ICR1 is the top: it can be written
+    ICR1 = 0x0456;
+    TCCR1B = 0;
+    ICR1 = 0x0123; // and now it cannot
+    const uint16_t capture = ICR1;
+
+    // A forced compare moves the pin and raises no flag.
+    DDRD |= _BV(6);
+    PORTD &= ~_BV(6);
+    TCCR0B = 0;
+    TCCR0A = _BV(COM0A0);
+    TIFR0 = _BV(OCF0A);
+    TCCR0B = _BV(FOC0A);
+    delayMicroseconds(1);
+    const uint8_t forced = (PIND >> 6) & 1;
+    const uint8_t forcedFlag = (TIFR0 >> OCF0A) & 1;
+    TCCR0A = 0;
+    DDRD &= ~_BV(6);
+
+    // Writing TCNT0 blocks the compare match of the next timer clock.
+    OCR0A = 10;
+    TCNT0 = 10;
+    TIFR0 = _BV(OCF0A);
+    TCCR0B = _BV(CS00);
+    __asm__ __volatile__("nop\nnop\nnop\nnop");
+    TCCR0B = 0;
+    const uint8_t blocked = (TIFR0 >> OCF0A) & 1;
+
+    // TSM holds the prescaler in reset, and the timer with it.
+    TCNT0 = 0;
+    GTCCR = _BV(TSM) | _BV(PSRSYNC);
+    TCCR0B = _BV(CS01);
+    delayMicroseconds(50);
+    const uint8_t held = TCNT0;
+    GTCCR = 0;
+    delayMicroseconds(50);
+    const uint8_t released = TCNT0 != 0;
+    TCCR0B = _BV(CS01) | _BV(CS00); // as the core leaves it
+    TCCR0A = _BV(WGM01) | _BV(WGM00);
+
+    // Pin change and INT1 on pins that the program drives itself.
+    DDRC |= _BV(2);
+    PCICR = 0;
+    PCMSK1 = _BV(PCINT10);
+    PCIFR = _BV(PCIF1);
+    PINC = _BV(2);
+    delayMicroseconds(1);
+    const uint8_t changed = (PCIFR >> PCIF1) & 1;
+    PCMSK1 = 0;
+    PCIFR = _BV(PCIF1);
+    DDRC &= ~_BV(2);
+    PORTC &= ~_BV(2);
+
+    DDRD |= _BV(3);
+    PORTD &= ~_BV(3);
+    EIMSK = 0;
+    EICRA = _BV(ISC11) | _BV(ISC10); // rising
+    EIFR = _BV(INTF1);
+    PORTD |= _BV(3);
+    delayMicroseconds(1);
+    const uint8_t rose = (EIFR >> INTF1) & 1;
+    EIFR = _BV(INTF1);
+    PORTD &= ~_BV(3);
+    delayMicroseconds(1);
+    const uint8_t fell = (EIFR >> INTF1) & 1;
+    EICRA = 0;
+    DDRD &= ~_BV(3);
+
+    // Without the sequence, WDE is not cleared and the period does not change.
+    wdt_reset();
+    WDTCSR = _BV(WDCE) | _BV(WDE);
+    WDTCSR = _BV(WDE) | _BV(WDP3);
+    WDTCSR = 0;
+    const uint8_t kept = WDTCSR;
+    wdt_reset();
+    wdt_disable();
+    sei();
+
+    ADMUX = _BV(REFS0) | _BV(ADLAR) | 0x0E; // the bandgap, left adjusted
+    ADCSRA = _BV(ADEN) | _BV(ADPS2) | _BV(ADPS1) | _BV(ADPS0);
+    delay(2);
+    ADCSRA |= _BV(ADSC);
+    loop_until_bit_is_clear(ADCSRA, ADSC);
+    const uint8_t left = ADCH;
+    const uint8_t done = (ADCSRA >> ADIF) & 1;
+    ADCSRA |= _BV(ADIF);
+    const uint8_t cleared = (ADCSRA >> ADIF) & 1;
+    ADMUX = _BV(REFS0);
+
+    report(F("temp_high_byte_alone"), alone);
+    report(F("temp_shared"), shared);
+    report(F("temp_compare_read"), compare);
+    report(F("icr1_write_without_top"), capture);
+    report(F("forced_compare_pin"), forced);
+    report(F("forced_compare_flag"), forcedFlag);
+    report(F("compare_blocked_by_write"), blocked);
+    report(F("tsm_holds_timer"), held);
+    report(F("tsm_released"), released);
+    report(F("pin_change_on_output"), changed);
+    report(F("int1_rising"), rose);
+    report(F("int1_not_falling"), fell);
+    report(F("watchdog_without_sequence"), kept);
+    report(F("adc_left_adjusted"), left);
+    report(F("adc_flag"), done);
+    report(F("adc_flag_cleared"), cleared);
+}
+
+static void moreRules()
+{
+    cli();
+    // A forced compare of Timer1 moves the pin, and in CTC does not clear it.
+    DDRB |= _BV(1);
+    PORTB &= ~_BV(1);
+    TCCR1B = 0;
+    TCCR1A = _BV(COM1A0);
+    TCCR1B = _BV(WGM12);
+    TCNT1 = 100;
+    TCCR1C = _BV(FOC1A);
+    delayMicroseconds(1);
+    const uint8_t forced = (PINB >> 1) & 1;
+    const uint16_t kept = TCNT1;
+    TCCR1A = 0;
+    TCCR1B = 0;
+    DDRB &= ~_BV(1);
+
+    // The CPU is halted while the EEPROM is read, and while a write starts.
+    eeprom_busy_wait();
+    TCCR1B = _BV(CS10);
+    uint16_t a = TCNT1, b = TCNT1;
+    const uint16_t nothing = b - a;
+    EEAR = 0;
+    a = TCNT1;
+    EECR |= _BV(EERE);
+    b = TCNT1;
+    const uint16_t reading = b - a - nothing;
+    EEAR = 103;
+    EEDR = 1;
+    a = TCNT1;
+    EECR |= _BV(EEMPE); // the write has to start within four cycles of this
+    EECR |= _BV(EEPE);
+    b = TCNT1;
+    const uint16_t writing = b - a - nothing;
+    TCCR1B = 0;
+    eeprom_busy_wait();
+
+    // In interrupt and reset mode, the first time-out clears WDIE.
+    wdt_reset();
+    WDTCSR = _BV(WDCE) | _BV(WDE);
+    WDTCSR = _BV(WDIE) | _BV(WDE); // 16 ms
+    watchdogs = 0;
+    sei();
+    while (!watchdogs) {}
+    cli();
+    const uint8_t after = WDTCSR & (_BV(WDIE) | _BV(WDE));
+    wdt_reset();
+    wdt_disable();
+    sei();
+
+    // ADLAR changes what is read of the last result, at once.
+    ADMUX = _BV(REFS0) | 0x0E;
+    delay(2);
+    ADCSRA |= _BV(ADSC);
+    loop_until_bit_is_clear(ADCSRA, ADSC);
+    const uint16_t right = ADC;
+    ADMUX |= _BV(ADLAR);
+    const uint16_t moved = ADC;
+    ADMUX = _BV(REFS0);
+
+    Serial.flush();
+    const uint8_t done = (UCSR0A >> TXC0) & 1;
+    UCSR0A |= _BV(TXC0);
+    const uint8_t cleared = (UCSR0A >> TXC0) & 1;
+
+    report(F("forced_compare_1_pin"), forced);
+    report(F("forced_compare_1_count"), kept);
+    report(F("eeprom_read_halt"), reading);
+    report(F("eeprom_write_halt"), writing);
+    report(F("watchdog_interrupt_clears_wdie"), after);
+    report(F("adlar_at_once"), moved == (uint16_t)(right << 6));
+    report(F("uart_complete"), done);
+    report(F("uart_complete_cleared"), cleared);
+}
+
+static void busRules()
+{
+    cli();
+    // Writing SPDR during a transfer collides; reading SPSR and then SPDR
+    // clears both flags.
+    DDRB |= _BV(2) | _BV(3) | _BV(5);
+    SPSR = 0;
+    SPCR = _BV(SPE) | _BV(MSTR) | _BV(SPR1); // fosc/64: 512 cycles
+    SPDR = 0x55;
+    SPDR = 0xAA;
+    const uint8_t collided = (SPSR >> WCOL) & 1;
+    delayMicroseconds(60);
+    const uint8_t flags = SPSR & (_BV(SPIF) | _BV(WCOL));
+    (void)SPDR;
+    const uint8_t after = SPSR & (_BV(SPIF) | _BV(WCOL));
+    SPCR = 0;
+    DDRB &= ~(_BV(2) | _BV(3) | _BV(5));
+
+    // TWDR can only be written while TWINT is set.
+    TWCR = _BV(TWEN);
+    TWDR = 0x12;
+    const uint8_t twi = (TWCR >> TWWC) & 1;
+    TWCR = 0;
+
+    // While a write runs, the address of the EEPROM does not change.
+    eeprom_busy_wait();
+    EEAR = 104;
+    EEDR = 2;
+    EECR |= _BV(EEMPE);
+    EECR |= _BV(EEPE);
+    EEAR = 7;
+    const uint16_t address = EEAR;
+    eeprom_busy_wait();
+    sei();
+
+    // Disabling the receiver throws away what it holds.
+    Serial.flush();
+    const uint8_t control = UCSR0B;
+    UCSR0B = control & ~(_BV(RXEN0) | _BV(RXCIE0));
+    UCSR0B = control;
+    const uint8_t empty = (UCSR0A >> RXC0) & 1;
+
+    report(F("spi_collision"), collided);
+    report(F("spi_flags"), flags);
+    report(F("spi_flags_after_read"), after);
+    report(F("twi_write_collision"), twi);
+    report(F("eeprom_address_while_writing"), address);
+    report(F("uart_receiver_off"), empty);
+}
+
+static void sleepOnce(uint8_t mode)
+{
+    set_sleep_mode(mode);
+    sleep_enable();
+    sei();
+    sleep_cpu();
+    sleep_disable();
+}
+
+static void analogRules()
+{
+    // The comparator sees pins that the program drives: the bandgap against
+    // AIN1, pin 7.
+    cli();
+    DDRD |= _BV(7);
+    PORTD &= ~_BV(7);
+    ADCSRB = 0;
+    ACSR = _BV(ACBG);
+    delayMicroseconds(100);
+    const uint8_t above = (ACSR >> ACO) & 1;
+    ACSR = _BV(ACBG) | _BV(ACIS1) | _BV(ACIS0) | _BV(ACI); // rising output
+    PORTD |= _BV(7);
+    delayMicroseconds(5);
+    const uint8_t below = (ACSR >> ACO) & 1;
+    const uint8_t noRise = (ACSR >> ACI) & 1;
+    PORTD &= ~_BV(7);
+    delayMicroseconds(5);
+    const uint8_t rise = (ACSR >> ACI) & 1;
+    ACSR = _BV(ACD) | _BV(ACI);
+    ACSR = 0;
+    DDRD &= ~_BV(7);
+
+    // With ACME and the converter off, ADMUX chooses the negative input.
+    DDRC |= _BV(3);
+    PORTC |= _BV(3);
+    ADCSRA &= ~_BV(ADEN);
+    ADCSRB = _BV(ACME);
+    ADMUX = _BV(REFS0) | 3;
+    ACSR = _BV(ACBG);
+    delayMicroseconds(100);
+    const uint8_t multiplexed = (ACSR >> ACO) & 1;
+    ACSR = 0;
+    ADCSRB = 0;
+    ADCSRA |= _BV(ADEN);
+
+    // A conversion keeps the channel that it started with.
+    PORTC |= _BV(3);
+    ADCSRA |= _BV(ADSC);
+    delayMicroseconds(20);
+    ADMUX = _BV(REFS0) | 0x0F; // ground
+    loop_until_bit_is_clear(ADCSRA, ADSC);
+    const uint16_t locked = ADC;
+    PORTC &= ~_BV(3);
+    DDRC &= ~_BV(3);
+    ADMUX = _BV(REFS0);
+    sei();
+
+    // SLEEP without SE does nothing.
+    SMCR = _BV(SM1); // power-down, not enabled
+    __asm__ __volatile__("sleep");
+    const uint8_t stayed = 1;
+
+    // ADC noise reduction starts a conversion, stops Timer0 and wakes with the
+    // result.
+    Serial.flush();
+    ADCSRA |= _BV(ADIF);
+    ADCSRA |= _BV(ADIE);
+    cli();
+    const uint8_t before = TCNT0;
+    sleepOnce(SLEEP_MODE_ADC);
+    const uint8_t passed = TCNT0 - before;
+    const uint8_t converted = (ADCSRA & _BV(ADSC)) == 0;
+    ADCSRA &= ~_BV(ADIE);
+
+    // With CLKPR the start-up of the crystal stays as long: 16384 of its own
+    // cycles, about 1 ms. Timer1 cannot see it, so the watchdog times it.
+    report(F("comparator_above"), above);
+    report(F("comparator_below"), below);
+    report(F("comparator_no_falling_flag"), noRise);
+    report(F("comparator_rising_flag"), rise);
+    report(F("comparator_multiplexed"), multiplexed);
+    report(F("adc_channel_locked"), locked);
+    report(F("sleep_without_enable"), stayed);
+    report(F("noise_reduction_converts"), converted);
+    report(F("noise_reduction_stops_timer0"), passed < 4);
+
+    // A pin whose digital input is off raises no pin change.
+    cli();
+    DDRC |= _BV(2);
+    PORTC &= ~_BV(2);
+    DIDR0 = _BV(ADC2D);
+    PCMSK1 = _BV(PCINT10);
+    PCIFR = _BV(PCIF1);
+    PINC = _BV(2);
+    delayMicroseconds(1);
+    const uint8_t silent = (PCIFR >> PCIF1) & 1;
+    PCMSK1 = 0;
+    PCIFR = _BV(PCIF1);
+    DIDR0 = 0;
+    DDRC &= ~_BV(2);
+    PORTC &= ~_BV(2);
+    sei();
+    report(F("pin_change_disabled_input"), silent);
+}
+
 void setup()
 {
     Serial.begin(115200);
@@ -658,6 +1014,10 @@ void setup()
     twiSlave();
     uartModes();
     chip();
+    rules();
+    moreRules();
+    busRules();
+    analogRules();
     TCCR1A = _BV(WGM10);
     TCCR1B = _BV(CS11) | _BV(CS10);
     TCNT1 = 0;
@@ -742,10 +1102,10 @@ void setup()
 
     // Fast PWM with the compare value at the top stays high.
     pinMode(9, OUTPUT);
-    ICR1 = 999;
-    OCR1A = 999;
     TCCR1A = _BV(COM1A1) | _BV(WGM11);
     TCCR1B = _BV(WGM13) | _BV(WGM12) | _BV(CS11);
+    ICR1 = 999; // only now that it is the top
+    OCR1A = 999;
     delay(5);
     PCICR = 0;
     PCMSK0 = _BV(PCINT1);
