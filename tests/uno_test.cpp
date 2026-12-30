@@ -71,6 +71,76 @@ static void bootloader(const std::string &program, const std::string &loader)
     check(out.empty() && board.chip()->pc == 0, "which runs", out);
 }
 
+// The two pins of the serial port, as something wired to them sees them.
+static void serialPins(const std::string &program)
+{
+    UnoEmulator board(program);
+    std::string out, onPin;
+    board.onSerial([&](uint8_t byte) { out += (char)byte; });
+
+    // Reads pin 1 in the middle of each bit.
+    const double bit = 1 / 117647.0;
+    bool reading = false;
+    int bits = 0, value = 0;
+    board.onPin(1, [&](bool high) {
+        if (high || reading) return;
+        reading = true;
+        bits = value = 0;
+        board.at(board.seconds() + 1.5 * bit, [&](double now) {
+            if (bits == 8)
+            {
+                reading = false;
+                onPin += board.pin(1) ? (char)value : '?'; // the stop bit
+                return -1.0;
+            }
+            value |= board.pin(1) << bits++;
+            return now + bit;
+        });
+    });
+    board.runUntil(0.05);
+    check(out == "ready\r\n" && onPin == out, "pin 1 follows the serial output", onPin);
+    check(board.isOutput(1) && board.pin(1) && !board.isOutput(0) && board.pin(0), "both are high at rest");
+
+    const auto ask = [&](const std::string &question) {
+        out.clear();
+        board.sendSerial(question);
+        board.runUntil(board.seconds() + 0.05);
+        return out;
+    };
+    int edges = 0;
+    board.onPin(0, [&](bool) { edges++; });
+    std::string answer = ask("p"); // 0x70: 0 00001110 1
+    check(answer == "1\r\n" && edges == 4, "pin 0 follows the serial input", answer + std::to_string(edges));
+
+    // Two bytes fit, and the last one waits in the shift register.
+    answer = ask("lABCDE");
+    check(answer == "A0B0E8\r\n", "bytes not read in time are lost", answer);
+
+    board.setSerialRate(57600);
+    answer = ask("p");
+    check(answer != "1\r\n", "another rate is not understood", answer);
+    board.setSerialRate(115200);
+    check((answer = ask("p")) == "1\r\n", "2 % away is", answer);
+    board.setSerialRate(0);
+
+    check(ask("d").empty(), "asleep");
+    board.runUntil(board.seconds() + 1);
+    check((answer = ask("U")) == "awake\r\n", "pin 0 wakes the chip", answer);
+
+    // Something wired to pin 0 takes the place of the USB chip.
+    out.clear();
+    const int frame = 1 << 9 | 'p' << 1;
+    int sent = 0;
+    board.setPin(0, true);
+    board.at(board.seconds() + 0.001, [&](double now) {
+        board.setPin(0, (frame >> sent) & 1);
+        return ++sent < 10 ? now + bit : -1;
+    });
+    board.runUntil(board.seconds() + 0.05);
+    check(out == "1\r\n", "a waveform on pin 0", out);
+    check(ask("p").empty(), "and then USB does not get in");
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 3) return 2;
@@ -251,6 +321,7 @@ int main(int argc, char **argv)
     check((answer = ask("r")) == "8\r\n", "the watchdog resets a chip asleep for good", answer);
 
     bootloader(argv[1], argv[2]);
+    serialPins(argv[1]);
 
     board.sendSerial("x");
     check(!board.runUntil(board.seconds() + 1), "asleep for good");

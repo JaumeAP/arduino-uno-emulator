@@ -1,0 +1,20 @@
+diff --git a/simavr/sim/avr_acomp.c b/simavr/sim/avr_acomp.c
+index f3e14e1..1d50db9 100644
+--- a/simavr/sim/avr_acomp.c
++++ b/simavr/sim/avr_acomp.c
+@@ -105,8 +105,15 @@ avr_acomp_write_acsr(
+ 	void * param)
+ {
+ 	avr_acomp_t * p = (avr_acomp_t *)param;
++	uint8_t flag = p->ac.raised.mask << p->ac.raised.bit;
++	uint8_t output = p->aco.mask << p->aco.bit;
++	uint8_t clears = v & flag;
+ 
++	// The output can only be read, and writing a 1 clears the flag.
++	v = (v & ~(flag | output)) | (avr->data[addr] & (flag | output));
+ 	avr_core_watch_write(avr, addr, v);
++	if (clears)
++		avr_clear_interrupt(avr, &p->ac);
+ 
+ 	if (avr_regbit_get(avr, p->acic) != (p->timer_irq ? 1:0)) {
+ 		if (p->timer_irq) {

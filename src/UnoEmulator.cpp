@@ -16,7 +16,7 @@
 #include <sim_hex.h>
 
 #include "HexFile.h"
-#include "UnoTimers.h"
+#include "UnoParts.h"
 
 // ATmega328P data space
 static constexpr avr_io_addr_t SMCR_ADDRESS = 0x53, MCUSR_ADDRESS = 0x54, WDTCSR_ADDRESS = 0x60;
@@ -61,6 +61,9 @@ UnoEmulator::UnoEmulator(const std::string &hexFile)
     events.attach(avr);
     measurements.attach(avr);
     measurements.fillRam();
+    clocks.attach(avr);
+    triggers.attach(avr);
+    interrupts.attach(avr);
     sleep.attach(avr);
     avr->run_cycle_limit = 1; // one instruction at a time
     avr->sleep = doNotWait;
@@ -97,7 +100,6 @@ bool UnoEmulator::runUntil(double end)
         if (avr->state == cpu_Sleeping)
         {
             const bool canWake = sleep.pass(last);
-            serial.setAsleep(sleep.deep());
             if (!canWake)
             {
                 avr->state = cpu_Done;
@@ -165,10 +167,12 @@ void UnoEmulator::afterReset(avr_cycle_count_t cycle, uint8_t causes)
     for (avr_cycle_timer_slot_t *slot = avr->cycle_timers.timer; slot; slot = slot->next) slot->when += startsAt;
     avr->data[MCUSR_ADDRESS] = causes;
     atStart = false;
+    clocks.restart();
+    triggers.restart();
     sleep.restart();
-    serial.setAsleep(false);
     events.reschedule();
     pins.restart();
+    serial.restart();
 }
 
 // -------------------------

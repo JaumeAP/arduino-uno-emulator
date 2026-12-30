@@ -5,12 +5,11 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
-#include <vector>
 
 #include <avr_ioport.h>
 #include <avr_timer.h>
 
-DEFINE_FIFO(avr_int_vector_p, avr_int_pending);
+#include "UnoParts.h"
 
 // ATmega328P data space
 static constexpr avr_io_addr_t GTCCR = 0x43, ACSR = 0x50, PRR = 0x64, TCCR1C = 0x82, ASSR = 0xB6;
@@ -134,7 +133,7 @@ uint32_t Timer::ticksToEvent() const
         return count - event;
     }
     const uint32_t limit = top();
-    uint32_t event = twoSlopes() ? std::max(limit, count) : max;
+    uint32_t event = max;
     if (limit >= count) event = std::min(event, limit);
     for (uint32_t value : compare)
         if (value >= count) event = std::min(event, value);
@@ -161,9 +160,13 @@ void Timer::tickAtEvent()
     }
     else if (!down)
     {
-        atTop = turns = down = from >= limit;
-        takesNew = turns && mode.counting == Counting::PhaseCorrect;
-        count = !turns ? from + 1 : from ? from - 1 : 0;
+        // Above a top that has just come down it goes on to the end, and starts
+        // again at the bottom.
+        atTop = turns = down = from == limit;
+        overflow = !turns && from == max;
+        takesNew = (turns && mode.counting == Counting::PhaseCorrect) ||
+                   (overflow && mode.counting == Counting::PhaseFrequency);
+        count = overflow ? 0 : !turns ? from + 1 : from ? from - 1 : 0;
     }
     else if (from == 0)
     {
@@ -270,7 +273,7 @@ void Timer::matched(int channel, bool rising)
 void Timer::connectPins()
 {
     for (int channel = 0; channel < 2; channel++)
-        avr_ioport_override(port[channel], regs->comp[channel].com_pin.bit, output(channel) != DISCONNECTED,
+        avr_ioport_override(port[channel], 0, regs->comp[channel].com_pin.bit, output(channel) != DISCONNECTED,
                             level[channel]);
 }
 
@@ -352,9 +355,7 @@ static void onCaptureWrite(avr_t *avr, avr_io_addr_t address, uint8_t value, voi
     timer.schedule();
 }
 
-// Clears flags. simavr would leave the interrupt in its queue of 64, where each
-// new edge of a noise burst adds another one, until the burst pushes out
-// interrupts that are still due: here it is taken out of the queue.
+// Clears flags.
 static void onFlagsWrite(avr_t *avr, avr_io_addr_t, uint8_t value, void *param)
 {
     Timer &timer = *(Timer *)param;
@@ -362,16 +363,7 @@ static void onFlagsWrite(avr_t *avr, avr_io_addr_t, uint8_t value, void *param)
     avr_int_vector_t *const vectors[] = {&timer.regs->overflow, &timer.regs->icr, &timer.regs->comp[0].interrupt,
                                          &timer.regs->comp[1].interrupt};
     for (avr_int_vector_t *vector : vectors)
-    {
-        if (!vector->vector || !((value >> vector->raised.bit) & 1)) continue;
-        avr_clear_interrupt(avr, vector);
-        avr_int_pending_t &queue = avr->interrupts.pending;
-        for (int left = avr_int_pending_get_read_size(&queue); left > 0; left--)
-        {
-            avr_int_vector_t *queued = avr_int_pending_read(&queue);
-            if (queued != vector) avr_int_pending_write(&queue, queued);
-        }
-    }
+        if (vector->vector && ((value >> vector->raised.bit) & 1)) cancelInterrupt(avr, vector);
 }
 
 static int onFlagBit(avr_t *avr, uint8_t bit, uint8_t value, void *param)
@@ -487,6 +479,10 @@ extern "C" void avr_timer_init(avr_t *avr, avr_timer_t *regs)
     timer->io.kind = "timer";
     timer->io.irq_names = const_cast<const char **>(IRQ_NAMES);
     timer->io.reset = onReset;
+    timer->io.ioctl = [](avr_io_t *io, uint32_t request, void *param) {
+        if (request == RELEASE) ((Released *)param)->emplace_back((Timer *)io);
+        return -1;
+    };
     timer->regs = regs;
     timer->number = regs->name - '0';
     timer->max = regs->r_tcnth ? 0xFFFF : 0xFF;
@@ -534,12 +530,4 @@ void resumeTimers(avr_t *avr)
         timer.prescalerStart += avr->cycle - timer.asleepSince;
         timer.schedule();
     });
-}
-
-void endChip(avr_t *avr)
-{
-    std::vector<Timer *> timers;
-    eachTimer(avr, [&](Timer &timer) { timers.push_back(&timer); });
-    avr_terminate(avr); // it still uses them
-    for (Timer *timer : timers) delete timer;
 }

@@ -1,0 +1,53 @@
+diff --git a/simavr/sim/avr_extint.c b/simavr/sim/avr_extint.c
+index 16628a7..637caad 100644
+--- a/simavr/sim/avr_extint.c
++++ b/simavr/sim/avr_extint.c
+@@ -211,6 +211,37 @@ static void avr_extint_reset(avr_io_t * port)
+ 	}
+ }
+ 
++// Writing a 1 clears a flag.
++static void
++avr_extint_flags_write(
++		struct avr_t * avr,
++		avr_io_addr_t addr,
++		uint8_t v,
++		void * param)
++{
++	avr_extint_t * p = (avr_extint_t *)param;
++
++	for (int i = 0; i < EXTINT_COUNT && p->eint[i].port_ioctl; i++) {
++		avr_int_vector_t * vector = &p->eint[i].vector;
++		if (vector->raised.reg == addr && avr_regbit_from_value(avr, vector->raised, v))
++			avr_clear_interrupt(avr, vector);
++	}
++}
++
++static int
++avr_extint_flags_bit_write(
++		struct avr_t * avr,
++		uint8_t bit,
++		uint8_t v,
++		void * param)
++{
++	avr_extint_t * p = (avr_extint_t *)param;
++
++	if (v)
++		avr_extint_flags_write(avr, p->eint[0].vector.raised.reg, 1 << bit, param);
++	return 1;
++}
++
+ static const char * irq_names[EXTINT_COUNT] = {
+ 	[EXTINT_IRQ_OUT_INT0] = "<int0",
+ 	[EXTINT_IRQ_OUT_INT1] = "<int1",
+@@ -238,6 +269,10 @@ void avr_extint_init(avr_t * avr, avr_extint_t * p)
+ 			break;
+ 		avr_register_vector(avr, &p->eint[i].vector);
+ 	}
++	avr_io_addr_t flags = p->eint[0].vector.raised.reg;
++	avr_register_io_write(avr, flags, avr_extint_flags_write, p);
++	if (AVR_DATA_TO_IO(flags) < 32)
++		avr_register_io_bit_write(avr, flags, avr_extint_flags_bit_write, p);
+ 	// allocate this module's IRQ
+ 
+ 	avr_io_setirqs(&p->io, AVR_IOCTL_EXTINT_GETIRQ(), EXTINT_COUNT, NULL);

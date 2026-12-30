@@ -9,6 +9,9 @@
 
 static volatile uint16_t edges = 0;
 static uint16_t counted = 0;
+static volatile uint8_t pinChanges = 0;
+
+ISR(PCINT2_vect) { pinChanges++; }
 
 static void onEdge()
 {
@@ -31,6 +34,7 @@ void loop()
     wdt_reset();
     digitalWrite(LED_BUILTIN, millis() / 100 % 2);
 
+    uint8_t errors[3], late[3];
     switch (Serial.available() ? Serial.read() : -1)
     {
     case 'a': Serial.println(analogRead(A0)); break;
@@ -53,6 +57,39 @@ void loop()
             while (ADCSRA & _BV(ADSC)) {}
         }
         Serial.println(ADC);
+        break;
+    case 'l': // too long without reading
+        Serial.flush();
+        cli();
+        delayMicroseconds(1000);
+        for (int i = 0; i < 3; i++)
+        {
+            errors[i] = UCSR0A & (_BV(FE0) | _BV(DOR0) | _BV(UPE0));
+            late[i] = UDR0;
+        }
+        sei();
+        for (int i = 0; i < 3; i++)
+        {
+            Serial.print((char)late[i]);
+            Serial.print(errors[i]);
+        }
+        Serial.println();
+        break;
+    case 'd': // asleep until pin 0 moves
+        Serial.flush();
+        pinChanges = 0;
+        PCMSK2 = _BV(PCINT16);
+        PCIFR = _BV(PCIF2);
+        PCICR = _BV(PCIE2);
+        set_sleep_mode(SLEEP_MODE_PWR_DOWN);
+        wdt_disable();
+        while (!pinChanges) sleep_mode();
+        PCICR = 0;
+        set_sleep_mode(SLEEP_MODE_IDLE);
+        wdt_enable(WDTO_250MS);
+        delay(5);
+        while (Serial.available()) Serial.read();
+        Serial.println(F("awake"));
         break;
     case 's': cli(); sleep_mode(); break; // until the watchdog
     case 'x': MCUSR = 0; wdt_disable(); cli(); sleep_mode(); break;

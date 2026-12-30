@@ -1,0 +1,59 @@
+diff --git a/simavr/sim/sim_interrupts.c b/simavr/sim/sim_interrupts.c
+index d4b68d5..2e7db01 100644
+--- a/simavr/sim/sim_interrupts.c
++++ b/simavr/sim/sim_interrupts.c
+@@ -37,7 +37,7 @@ avr_interrupt_init(
+ 	avr_int_table_p table = &avr->interrupts;
+ 	memset(table, 0, sizeof(*table));
+ 
+-	static const char *names[] = { ">avr.int.pending", ">avr.int.running" };
++	static const char *names[] = { ">avr.int.pending", ">avr.int.running", ">avr.int.flag" };
+ 	avr_init_irq(&avr->irq_pool, table->irq,
+ 			0, // base number
+ 			AVR_INT_IRQ_COUNT, names);
+@@ -66,10 +66,11 @@ avr_register_vector(
+ 
+ 	avr_int_table_p table = &avr->interrupts;
+ 
+-	char name0[48], name1[48];
++	char name0[48], name1[48], name2[48];
+ 	sprintf(name0, ">avr.int.%02x.pending", vector->vector);
+ 	sprintf(name1, ">avr.int.%02x.running", vector->vector);
+-	const char *names[2] = { name0, name1 };
++	sprintf(name2, ">avr.int.%02x.flag", vector->vector);
++	const char *names[AVR_INT_IRQ_COUNT] = { name0, name1, name2 };
+ 	avr_init_irq(&avr->irq_pool, vector->irq,
+ 			vector->vector * 256, // base number
+ 			AVR_INT_IRQ_COUNT, names);
+@@ -122,8 +123,10 @@ avr_raise_interrupt(
+ 	// always mark the 'raised' flag to one, even if the interrupt is disabled
+ 	// this allow "polling" for the "raised" flag, like for non-interrupt
+ 	// driven UART and so so. These flags are often "write one to clear"
+-	if (vector->raised.reg)
++	if (vector->raised.reg && !avr_regbit_get(avr, vector->raised)) {
+ 		avr_regbit_set(avr, vector->raised);
++		avr_raise_irq(vector->irq + AVR_INT_IRQ_FLAG, 1);
++	}
+ 
+ 	if (vector->pending) {
+ 		if (vector->trace)
+@@ -282,6 +285,7 @@ avr_service_interrupts(
+ 		_avr_push_addr(avr, avr->pc);
+ 		avr_sreg_set(avr, S_I, 0);
+ 		avr->pc = vector->vector * avr->vector_size;
++		avr->cycle += 4; // the response time
+ 
+ 		avr_raise_irq(vector->irq + AVR_INT_IRQ_RUNNING, 1);
+ 		avr_raise_irq(table->irq + AVR_INT_IRQ_RUNNING, vector->vector);
+diff --git a/simavr/sim/sim_interrupts.h b/simavr/sim/sim_interrupts.h
+index bebf614..cd74bb6 100644
+--- a/simavr/sim/sim_interrupts.h
++++ b/simavr/sim/sim_interrupts.h
+@@ -33,6 +33,7 @@ extern "C" {
+ enum {
+ 	AVR_INT_IRQ_PENDING = 0,
+ 	AVR_INT_IRQ_RUNNING,
++	AVR_INT_IRQ_FLAG,	// the flag goes up, whether the interrupt is enabled or not
+ 	AVR_INT_IRQ_COUNT,
+ 	AVR_INT_ANY		= 0xff,	// for avr_get_interrupt_irq()
+ };

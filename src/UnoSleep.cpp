@@ -3,7 +3,6 @@
 #include "UnoSleep.h"
 
 #include <algorithm>
-#include <cstring>
 
 #include <sim_io.h>
 
@@ -24,7 +23,7 @@ enum SleepMode
 };
 // The crystal has to start again, which takes as long as the fuses of the UNO
 // say, unless a standby has kept it running.
-static constexpr avr_cycle_count_t CRYSTAL_START = 16384, STANDBY_START = 6;
+static constexpr avr_cycle_count_t CRYSTAL_START = 16384, STANDBY_START = 6, SLEEP_RESPONSE = 4;
 
 void passTime(avr_t *avr, avr_cycle_count_t limit)
 {
@@ -36,7 +35,6 @@ void passTime(avr_t *avr, avr_cycle_count_t limit)
 
 void UnoSleep::restart()
 {
-    pending.clear();
     asleep = stopped = waking = false;
 }
 
@@ -70,29 +68,19 @@ bool UnoSleep::pass(avr_cycle_count_t limit)
 void UnoSleep::fallAsleep()
 {
     asleep = true;
-    asleepSince = avr->cycle;
     mode = (avr->data[SMCR] >> 1) & 7;
     if (mode == IDLE) return;
 
     stopped = true;
     stopTimers(avr);
-    const auto belongsTo = [&](void *param, const char *kind) {
-        for (const avr_io_t *part = avr->io_port; part; part = part->next)
-            if (part == param) return !strcmp(part->kind, kind);
-        return false;
-    };
     const bool adcRuns = mode == ADC_NOISE_REDUCTION;
-    for (const avr_cycle_timer_slot_t *slot = avr->cycle_timers.timer; slot; slot = slot->next)
+    for (UnoClocks::Part part : {UnoClocks::UART, UnoClocks::SPI, UnoClocks::TWI, UnoClocks::COMPARATOR})
+        clocks.stopAsleep(part);
+    if (!adcRuns)
     {
-        // The EEPROM has its own oscillator, but it cannot wake the chip from
-        // the deeper modes: what it has to tell waits.
-        const bool eeprom = !adcRuns && belongsTo(slot->param, "eeprom");
-        if (eeprom || belongsTo(slot->param, "uart") || belongsTo(slot->param, "spi") ||
-            belongsTo(slot->param, "twi") || belongsTo(slot->param, "ac") ||
-            (!adcRuns && belongsTo(slot->param, "adc")))
-            pending.push_back({slot->timer, slot->param, slot->when, eeprom});
+        clocks.stopAsleep(UnoClocks::ADC);
+        clocks.stopAsleep(UnoClocks::EEPROM); // it cannot wake the chip from here
     }
-    for (const Pending &action : pending) avr_cycle_timer_cancel(avr, action.action, action.param);
 
     // This mode is there to convert in silence: it starts a conversion.
     const uint8_t adc = avr->data[ADCSRA];
@@ -108,17 +96,13 @@ void UnoSleep::wakeUp()
     if (stopped)
     {
         resumeTimers(avr);
-        const avr_cycle_count_t slept = avr->cycle - asleepSince;
-        for (const Pending &action : pending)
-        {
-            const avr_cycle_count_t when = action.cycle + (action.runsOn ? 0 : slept);
-            avr_cycle_timer_register(avr, when > avr->cycle ? when - avr->cycle : 1, action.action, action.param);
-        }
+        clocks.wakeUp();
     }
     restart();
     avr->state = cpu_Running;
     // The interrupt comes before the next instruction, also when SEI was just
-    // before SLEEP.
+    // before SLEEP, and later than with the chip awake.
+    avr->cycle += SLEEP_RESPONSE;
     while (avr->interrupt_state < 0) avr_service_interrupts(avr);
     if (avr->interrupt_state) avr_service_interrupts(avr);
 }

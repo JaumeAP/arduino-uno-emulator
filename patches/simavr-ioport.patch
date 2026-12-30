@@ -1,17 +1,36 @@
 diff --git a/simavr/sim/avr_ioport.c b/simavr/sim/avr_ioport.c
-index 49f991a..af8a972 100644
+index 49f991a..4562f75 100644
 --- a/simavr/sim/avr_ioport.c
 +++ b/simavr/sim/avr_ioport.c
-@@ -63,7 +63,7 @@ avr_ioport_read(
+@@ -19,6 +19,7 @@
+ 	along with simavr.  If not, see <http://www.gnu.org/licenses/>.
+  */
+ 
++#include <string.h>
+ #include <stdio.h>
+ #include "avr_ioport.h"
+ 
+@@ -62,8 +63,8 @@ avr_ioport_read(
+ 		void * param)
  {
  	avr_ioport_t * p = (avr_ioport_t *)param;
- 	uint8_t ddr = avr->data[p->r_ddr];
+-	uint8_t ddr = avr->data[p->r_ddr];
 -	uint8_t v = (avr->data[p->r_pin] & ~ddr) | (avr->data[p->r_port] & ddr);
++	uint8_t ddr = avr_ioport_ddr(p);
 +	uint8_t v = (avr->data[p->r_pin] & ~ddr) | (avr_ioport_output(p) & ddr);
  
  	avr->data[addr] = v;
  	avr_raise_irq(p->io.irq + IOPORT_IRQ_REG_PIN, v);
-@@ -88,7 +88,7 @@ avr_ioport_update_irqs(
+@@ -79,7 +80,7 @@ avr_ioport_update_irqs(
+ 		avr_ioport_t * p)
+ {
+ 	avr_t * avr = p->io.avr;
+-	uint8_t ddr = avr->data[p->r_ddr];
++	uint8_t ddr = avr_ioport_ddr(p);
+ 
+ 	// Set the PORT value if the pin is marked as output
+ 	// otherwise, if there is an 'external' pullup, set it
+@@ -88,7 +89,7 @@ avr_ioport_update_irqs(
  
  	for (int i = 0; i < 8; i++) {
  		if (ddr & (1 << i))
@@ -20,7 +39,7 @@ index 49f991a..af8a972 100644
  		else if (!avr->options.no_pullups) {
  			if (p->external.pull_mask & (1 << i))
  				avr_raise_irq(p->io.irq + i,
-@@ -99,8 +99,8 @@ avr_ioport_update_irqs(
+@@ -99,8 +100,8 @@ avr_ioport_update_irqs(
  			}
  		}
  	}
@@ -31,7 +50,16 @@ index 49f991a..af8a972 100644
  	avr_raise_irq(p->io.irq + IOPORT_IRQ_PIN_ALL, pin);
  
  	// if IRQs are registered on the PORT register (for example, VCD dumps) send
-@@ -205,7 +205,9 @@ avr_ioport_irq_notify(
+@@ -194,7 +195,7 @@ avr_ioport_irq_notify(
+ 	avr_ioport_t * p = (avr_ioport_t *)param;
+ 	avr_t        * avr = p->io.avr;
+ 	int            output = value & AVR_IOPORT_OUTPUT;
+-	uint8_t        ddr = avr->data[p->r_ddr];
++	uint8_t        ddr = avr_ioport_ddr(p);
+ 	uint8_t        mask, new_pin, old_value;
+ 
+ 	if (irq->irq == IOPORT_IRQ_PIN_ALL_IN)
+@@ -205,7 +206,9 @@ avr_ioport_irq_notify(
  	if (value && irq->irq != IOPORT_IRQ_PIN_ALL_IN)
  		value = mask;
  	new_pin = (avr->data[p->r_pin] & ~mask) | (value & mask);
@@ -42,13 +70,14 @@ index 49f991a..af8a972 100644
  	old_value = irq->value;
  
  	if (output) {
-@@ -274,11 +276,28 @@ avr_ioport_irq_notify(
+@@ -274,11 +277,51 @@ avr_ioport_irq_notify(
  	}
  }
  
 +void
 +avr_ioport_override(
 +		avr_ioport_t * p,
++		int who,
 +		int bit,
 +		int on,
 +		int level)
@@ -56,10 +85,31 @@ index 49f991a..af8a972 100644
 +	uint8_t mask = 1 << bit;
 +	uint8_t before = avr_ioport_output(p);
 +
-+	p->override_mask = on ? p->override_mask | mask : p->override_mask & ~mask;
-+	p->override_value = level ? p->override_value | mask : p->override_value & ~mask;
-+	if ((p->io.avr->data[p->r_ddr] & mask) && ((before ^ avr_ioport_output(p)) & mask))
++	if (on)
++		p->override_mask[who] |= mask;
++	else
++		p->override_mask[who] &= ~mask;
++	if (level)
++		p->override_value[who] |= mask;
++	else
++		p->override_value[who] &= ~mask;
++	if ((avr_ioport_ddr(p) & mask) && ((before ^ avr_ioport_output(p)) & mask))
 +		avr_raise_irq(p->io.irq + bit, !!(avr_ioport_output(p) & mask));
++}
++
++void
++avr_ioport_force(
++		avr_ioport_t * p,
++		int bit,
++		int direction)
++{
++	uint8_t mask = 1 << bit;
++	uint8_t before = avr_ioport_ddr(p);
++
++	p->forced_out = direction > 0 ? p->forced_out | mask : p->forced_out & ~mask;
++	p->forced_in = direction < 0 ? p->forced_in | mask : p->forced_in & ~mask;
++	if (before != avr_ioport_ddr(p))
++		avr_ioport_update_irqs(p);
 +}
 +
  static void
@@ -67,33 +117,54 @@ index 49f991a..af8a972 100644
  		avr_io_t * port)
  {
  	avr_ioport_t * p = (avr_ioport_t *)port;
-+	p->override_mask = p->override_value = 0;
++	memset(p->override_mask, 0, sizeof(p->override_mask));
++	p->forced_out = p->forced_in = 0;
  	for (int i = 0; i < IOPORT_IRQ_PIN_ALL; i++)
  		avr_irq_register_notify(p->io.irq + i, avr_ioport_irq_notify, p);
  	avr_irq_register_notify(p->io.irq + IOPORT_IRQ_PIN_ALL_IN,
 diff --git a/simavr/sim/avr_ioport.h b/simavr/sim/avr_ioport.h
-index 5ff3d2a..5d3f4bf 100644
+index 5ff3d2a..c8a8e15 100644
 --- a/simavr/sim/avr_ioport.h
 +++ b/simavr/sim/avr_ioport.h
-@@ -124,8 +124,22 @@ typedef struct avr_ioport_t {
+@@ -124,8 +124,42 @@ typedef struct avr_ioport_t {
  	struct {
  		uint8_t pull_mask, pull_value;
  	} external;
 +
 +	// The pins that a peripheral, such as the compare output of a timer,
-+	// drives in place of PORT, and their levels. DDR still decides whether
-+	// they are outputs.
-+	uint8_t		override_mask, override_value;
++	// drives in place of PORT, and their levels. Two can drive the same one,
++	// SPI and a timer on PB3: the chip puts out the OR of both.
++	uint8_t		override_mask[2], override_value[2];
++	// The pins that a peripheral makes outputs or inputs, whatever DDR says.
++	uint8_t		forced_out, forced_in;
  } avr_ioport_t;
  
-+// The level the outputs of the port have, whatever DDR says.
++// Which pins are outputs: what DDR says, unless a peripheral decides.
++static inline uint8_t avr_ioport_ddr(const avr_ioport_t * p)
++{
++	return (p->io.avr->data[p->r_ddr] & ~p->forced_in) | p->forced_out;
++}
++
++// The level the outputs of the port have, whatever their direction.
 +static inline uint8_t avr_ioport_output(const avr_ioport_t * p)
 +{
-+	return (p->io.avr->data[p->r_port] & ~p->override_mask) |
-+			(p->override_value & p->override_mask);
++	uint8_t v = p->io.avr->data[p->r_port] & ~(p->override_mask[0] | p->override_mask[1]);
++	for (int i = 0; i < 2; i++)
++		v |= p->override_value[i] & p->override_mask[i];
++	return v;
 +}
++
++static inline int avr_ioport_level(const avr_ioport_t * p, int bit)
++{
++	uint8_t ddr = avr_ioport_ddr(p);
++	return (((p->io.avr->data[p->r_pin] & ~ddr) | (avr_ioport_output(p) & ddr)) >> bit) & 1;
++}
++
++// Makes a pin an output (1) or an input (-1), or leaves it to DDR (0).
++void avr_ioport_force(avr_ioport_t * p, int bit, int direction);
++
 +// A peripheral takes a pin, or changes its level, or leaves it to PORT.
-+void avr_ioport_override(avr_ioport_t * p, int bit, int on, int level);
++void avr_ioport_override(avr_ioport_t * p, int who, int bit, int on, int level);
 +
  void avr_ioport_init(avr_t * avr, avr_ioport_t * port);
  

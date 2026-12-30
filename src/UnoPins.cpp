@@ -12,7 +12,7 @@
 #include <avr_acomp.h>
 #include <avr_adc.h>
 
-static constexpr int PINS = 20, FIRST_ANALOG = 14, ANALOG_INPUTS = 6;
+static constexpr int PINS = 20, FIRST_ANALOG = 14, ANALOG_INPUTS = 6, SERIAL_INPUT = 0;
 static constexpr int COMPARATOR_PINS[2] = {6, 7}; // AIN0 and AIN1
 
 UnoPins::UnoPins() { wired.fill(0); }
@@ -56,7 +56,7 @@ void UnoPins::setSupply(double volts)
 {
     supply = volts;
     for (int pin = 0; pin < PINS; pin++)
-        if (driven[pin]) setVoltage(pin, wired[pin]);
+        if (driven[pin]) wire(pin, wired[pin]);
 }
 
 // -------------------------
@@ -65,8 +65,19 @@ void UnoPins::setSupply(double volts)
 
 void UnoPins::set(int pin, bool toSupply) { setVoltage(pin, toSupply ? std::numeric_limits<double>::infinity() : 0); }
 
-// The input has hysteresis: between its two thresholds it stays as it was.
 void UnoPins::setVoltage(int pin, double volts)
+{
+    if (pin == SERIAL_INPUT) serialTaken = true;
+    wire(pin, volts);
+}
+
+void UnoPins::setSerial(bool toSupply)
+{
+    if (!serialTaken) wire(SERIAL_INPUT, toSupply ? std::numeric_limits<double>::infinity() : 0);
+}
+
+// The input has hysteresis: between its two thresholds it stays as it was.
+void UnoPins::wire(int pin, double volts)
 {
     const bool before = level(pin); // and is there such a pin
     wired[pin] = volts;
@@ -136,13 +147,13 @@ void UnoPins::tellComparator(int pin)
 bool UnoPins::level(int pin) const
 {
     const Place place = placeOf(pin);
-    return ((isOutput(pin) ? avr_ioport_output(place.port) : avr->data[place.port->r_pin]) >> place.bit) & 1;
+    return avr_ioport_level(place.port, place.bit);
 }
 
 bool UnoPins::isOutput(int pin) const
 {
     const Place place = placeOf(pin);
-    return (avr->data[place.port->r_ddr] >> place.bit) & 1;
+    return (avr_ioport_ddr(place.port) >> place.bit) & 1;
 }
 
 bool UnoPins::hasPullUp(int pin) const

@@ -25,6 +25,9 @@ public:
 
     void set(int pin, bool high);
     void setVoltage(int pin, double volts);
+    // What the USB chip puts on pin 0. It goes through 1 k: anything else wired
+    // there is stronger.
+    void setSerial(bool high);
     bool level(int pin) const;
     bool isOutput(int pin) const;
     bool hasPullUp(int pin) const;
@@ -47,6 +50,7 @@ private:
     };
 
     Place placeOf(int pin) const;
+    void wire(int pin, double volts);
     void drive(int pin, bool high);
     void tellComparator(int pin);
     double millivolts(int pin) const;
@@ -58,4 +62,5 @@ private:
     std::array<double, 20> wired; // volts; infinite for the supply, whatever it is
     std::array<bool, 20> driven = {}, high = {};
     double supply = 5;
+    bool serialTaken = false;
 };

@@ -1,0 +1,113 @@
+diff --git a/simavr/sim/avr_twi.c b/simavr/sim/avr_twi.c
+index 9d79ec8..02b27fc 100644
+--- a/simavr/sim/avr_twi.c
++++ b/simavr/sim/avr_twi.c
+@@ -167,6 +167,14 @@ static uint32_t _avr_twi_quick_exp(uint8_t base, uint8_t exp)
+ 	return result;
+ }
+ 
++static uint32_t
++_avr_twi_bit_cycles(
++		avr_twi_t * p)
++{
++	return 16u + ((p->io.avr->data[p->r_twbr] << 1u) *
++			_avr_twi_quick_exp(4, avr_regbit_get(p->io.avr, p->twps)));
++}
++
+ /*
+  * This is supposed to trigger a timer whose duration is a multiple
+  * of 'twi' clock cycles, which should be derived from the prescaler
+@@ -181,15 +189,25 @@ _avr_twi_delay_state(
+ 		uint8_t state)
+ {
+ 	p->next_twstate = state;
+-	uint8_t prescale = avr_regbit_get(p->io.avr, p->twps);
+-	uint16_t bitrate =  p->io.avr->data[p->r_twbr];
+-	uint32_t clockdiv = 16u+((bitrate<<1u)*_avr_twi_quick_exp(4,prescale));
++	uint32_t clockdiv = _avr_twi_bit_cycles(p);
+ 	//One TWI cycle is "clockdiv" AVR Cycles. So we can wait in these directly.
+ 	// printf("Waiting %d cycles\n",clockdiv*twi_cycles);
+ 	avr_cycle_timer_register(
+ 			p->io.avr, twi_cycles*clockdiv, avr_twi_set_state_timer, p);
+ }
+ 
++// The stop condition takes as long as a bit.
++static avr_cycle_count_t
++avr_twi_stop_done(
++		struct avr_t * avr,
++		avr_cycle_count_t when,
++		void * param)
++{
++	avr_twi_t * p = (avr_twi_t *)param;
++	avr_regbit_clear(avr, p->twsto);
++	return 0;
++}
++
+ static void
+ avr_twi_write(
+ 		struct avr_t * avr,
+@@ -202,6 +220,7 @@ avr_twi_write(
+ 	uint8_t twen = avr_regbit_get(avr, p->twen);
+ 	uint8_t twsta = avr_regbit_get(avr, p->twsta);
+ 	uint8_t twsto = avr_regbit_get(avr, p->twsto);
++	uint8_t raised = avr_regbit_get(avr, p->twi.raised);
+ 
+ 	avr_core_watch_write(avr, addr, v);
+ #if AVR_TWI_DEBUG
+@@ -220,6 +239,8 @@ avr_twi_write(
+ 			avr_regbit_clear(avr, p->twsta);
+ 			avr_regbit_clear(avr, p->twsto);
+ 			avr_clear_interrupt(avr, &p->twi);
++			avr_cycle_timer_cancel(avr, avr_twi_set_state_timer, p);
++			avr_cycle_timer_cancel(avr, avr_twi_stop_done, p);
+ 			avr_core_watch_write(avr, p->r_twdr, 0xff);
+ 			_avr_twi_status_set(p, TWI_NO_STATE, 0);
+ 			p->state = 0;
+@@ -244,8 +265,10 @@ avr_twi_write(
+ 		(v & (p->twi.raised.mask << p->twi.raised.bit))) {
+ 
+ 		avr_regbit_clear(avr, p->twi.raised);
++		avr_clear_interrupt(avr, &p->twi); // also if it was waiting
+ 		AVR_TRACE(avr, "cleared %d\n", cleared);
+-	}
++	} else if (raised) // a 0 leaves it
++		avr_regbit_set(avr, p->twi.raised);
+ 
+ 	if (!twsto && avr_regbit_get(avr, p->twsto)) {
+ 		// generate a stop condition
+@@ -258,20 +281,22 @@ avr_twi_write(
+ 						AVR_TWI_IRQ_MSG(TWI_COND_STOP, p->peer_addr, 1));
+ 			}
+ 		}
+-		/* clear stop condition regardless of status */
+-		avr_regbit_clear(avr, p->twsto);
++		avr_cycle_timer_cancel(avr, avr_twi_set_state_timer, p);
++		avr_cycle_timer_register(avr, _avr_twi_bit_cycles(p), avr_twi_stop_done, p);
+ 		_avr_twi_status_set(p, TWI_NO_STATE, 0);
+ 		p->state = 0;
+ 	}
+ 	if (!twsta && avr_regbit_get(avr, p->twsta)) {
++		// after a stop that is still going on
++		int bits = avr_cycle_timer_status(avr, avr_twi_stop_done, p) ? 2 : 1;
+ #if AVR_TWI_DEBUG
+ 		AVR_TRACE(avr, ">>>>> I2C %sstart\n", p->state & TWI_COND_START ? "RE" : "");
+ #endif
+ 		// generate a start condition
+ 		if (p->state & TWI_COND_START)
+-			_avr_twi_delay_state(p, 0, TWI_REP_START);
++			_avr_twi_delay_state(p, bits, TWI_REP_START);
+ 		else
+-			_avr_twi_delay_state(p, 0, TWI_START);
++			_avr_twi_delay_state(p, bits, TWI_START);
+ 		p->peer_addr = 0;
+ 		p->state = TWI_COND_START;
+ 	}
+@@ -387,7 +412,7 @@ avr_twi_write(
+ 								TWI_MRX_ADR_ACK : TWI_MRX_ADR_NACK);
+ 			} else {
+ 				if(p->state & TWI_COND_ADDR){
+-					_avr_twi_delay_state(p, 0,
++					_avr_twi_delay_state(p, 9,
+ 							p->state & TWI_COND_ACK ?
+ 									TWI_MTX_ADR_ACK : TWI_MTX_ADR_NACK);
+ 				}else{
