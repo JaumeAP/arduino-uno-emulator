@@ -18,6 +18,7 @@
 #include "UnoInterrupts.h"
 #include "UnoMeasurements.h"
 #include "UnoPins.h"
+#include "UnoRegisters.h"
 #include "UnoReset.h"
 #include "UnoSerial.h"
 #include "UnoSleep.h"
@@ -180,6 +181,7 @@ private:
     UnoSleep sleep{clocks};
     UnoMeasurements measurements;
     UnoBuses buses;
+    UnoRegisters registers;
     std::function<void()> startCallback;
 
     UnoReset resetting;

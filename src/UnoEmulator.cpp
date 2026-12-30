@@ -69,6 +69,7 @@ UnoEmulator::UnoEmulator(const std::string &hexFile)
     avr->run_cycle_limit = 1; // one instruction at a time
     avr->sleep = doNotWait;
     serial.attach(avr);
+    registers.attach(avr); // the last one: it wraps what the others registered
     setTemperature(25);
 }
 
