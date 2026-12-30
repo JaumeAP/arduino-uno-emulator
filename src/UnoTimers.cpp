@@ -89,6 +89,7 @@ struct Timer
     uint32_t count;
     bool down;
     bool noMatch; // a write to the counter blocks the matches of the next tick
+    uint8_t temp; // TEMP, the high byte that the 16-bit registers of Timer1 share
     uint32_t compare[2]; // in use: PWM modes take what is written later on
     bool level[2];
 
@@ -342,16 +343,30 @@ static uint8_t onCountRead(avr_t *avr, avr_io_addr_t address, void *param)
     Timer &timer = *(Timer *)param;
     timer.sync();
     timer.data(timer.regs->r_tcnt) = timer.count;
-    if (timer.regs->r_tcnth) timer.data(timer.regs->r_tcnth) = timer.count >> 8;
+    // Reading the low byte takes the high one to TEMP, at the same time.
+    if (timer.regs->r_tcnth) timer.data(timer.regs->r_tcnth) = timer.temp = timer.count >> 8;
     return avr_core_watch_read(avr, address);
 }
 
-// The low byte of a register of 16 bits is written last, and takes the high one.
+// The high byte of a register of 16 bits is written first, and only as far as
+// TEMP. The low byte takes it with it.
+static void onHighWrite(avr_t *, avr_io_addr_t, uint8_t value, void *param) { ((Timer *)param)->temp = value; }
+
+static uint8_t onHighRead(avr_t *, avr_io_addr_t, void *param) { return ((Timer *)param)->temp; }
+
+static uint8_t onCaptureRead(avr_t *avr, avr_io_addr_t address, void *param)
+{
+    Timer &timer = *(Timer *)param;
+    timer.temp = timer.data(timer.regs->r_icrh);
+    return avr_core_watch_read(avr, address);
+}
+
 static void onCountWrite(avr_t *avr, avr_io_addr_t address, uint8_t value, void *param)
 {
     Timer &timer = *(Timer *)param;
     timer.sync();
     avr_core_watch_write(avr, address, value);
+    if (timer.regs->r_tcnth) timer.data(timer.regs->r_tcnth) = timer.temp;
     timer.count = timer.word(timer.regs->r_tcnt, timer.regs->r_tcnth);
     timer.noMatch = true;
     timer.schedule();
@@ -362,6 +377,9 @@ static void onCompareWrite(avr_t *avr, avr_io_addr_t address, uint8_t value, voi
     Timer &timer = *(Timer *)param;
     timer.sync();
     avr_core_watch_write(avr, address, value);
+    for (int channel = 0; channel < 2; channel++)
+        if (address == timer.regs->comp[channel].r_ocr && timer.regs->comp[channel].r_ocrh)
+            timer.data(timer.regs->comp[channel].r_ocrh) = timer.temp;
     if (!timer.pwm())
         for (int channel = 0; channel < 2; channel++) timer.compare[channel] = timer.written(channel);
     timer.schedule();
@@ -370,8 +388,11 @@ static void onCompareWrite(avr_t *avr, avr_io_addr_t address, uint8_t value, voi
 static void onCaptureWrite(avr_t *avr, avr_io_addr_t address, uint8_t value, void *param)
 {
     Timer &timer = *(Timer *)param;
+    // It is written only in the modes where it is the top.
+    if (timer.mode.top != Top::Capture) return;
     timer.sync();
     avr_core_watch_write(avr, address, value);
+    timer.data(timer.regs->r_icrh) = timer.temp;
     timer.schedule();
 }
 
@@ -462,6 +483,7 @@ static void onReset(avr_io_t *io)
     timer.ticks = timer.edges = 0;
     timer.prescalerStart = 0;
     timer.count = 0;
+    timer.temp = 0;
     timer.noMatch = timer.down = timer.asleep = timer.level[0] = timer.level[1] = false;
     timer.compare[0] = timer.compare[1] = 0;
     timer.decode();
@@ -510,6 +532,16 @@ extern "C" void avr_timer_init(avr_t *avr, avr_timer_t *regs)
     {
         avr_register_vector(avr, &regs->comp[channel].interrupt);
         avr_register_io_write(avr, regs->comp[channel].r_ocr, onCompareWrite, timer);
+        if (regs->comp[channel].r_ocrh)
+            avr_register_io_write(avr, regs->comp[channel].r_ocrh, onHighWrite, timer);
+    }
+    if (timer->max == 0xFFFF)
+    {
+        avr_register_io_write(avr, regs->r_tcnth, onHighWrite, timer);
+        avr_register_io_write(avr, regs->r_icrh, onHighWrite, timer);
+        avr_register_io_read(avr, regs->r_tcnth, onHighRead, timer);
+        avr_register_io_read(avr, regs->r_icr, onCaptureRead, timer);
+        avr_register_io_read(avr, regs->r_icrh, onHighRead, timer);
     }
     avr_register_io_write(avr, regs->overflow.raised.reg, onFlagsWrite, timer);
     avr_register_io_bit_write(avr, regs->overflow.raised.reg, onFlagBit, timer);

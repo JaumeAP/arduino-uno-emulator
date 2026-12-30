@@ -579,6 +579,131 @@ static void chip()
     report(F("vectors_moved"), moved);
 }
 
+// Rules of the data sheet for single registers. All on pins that nothing
+// outside drives.
+static void rules()
+{
+    cli();
+    // The 16-bit registers of Timer1 share one TEMP for their high bytes.
+    TCCR1A = 0;
+    TCCR1B = 0;
+    TCNT1 = 0x1234;
+    TCNT1H = 0xAB; // alone, it goes no further than TEMP
+    const uint16_t alone = TCNT1;
+    OCR1AH = 0x56;
+    TCNT1L = 0x78; // takes the high byte that OCR1AH left
+    const uint16_t shared = TCNT1;
+    OCR1A = 0x1111;
+    OCR1AH = 0x22;
+    const uint16_t compare = OCR1A;
+    ICR1 = 0;
+    TCCR1B = _BV(WGM13) | _BV(WGM12); // ICR1 is the top: it can be written
+    ICR1 = 0x0456;
+    TCCR1B = 0;
+    ICR1 = 0x0123; // and now it cannot
+    const uint16_t capture = ICR1;
+
+    // A forced compare moves the pin and raises no flag.
+    DDRD |= _BV(6);
+    PORTD &= ~_BV(6);
+    TCCR0B = 0;
+    TCCR0A = _BV(COM0A0);
+    TIFR0 = _BV(OCF0A);
+    TCCR0B = _BV(FOC0A);
+    delayMicroseconds(1);
+    const uint8_t forced = (PIND >> 6) & 1;
+    const uint8_t forcedFlag = (TIFR0 >> OCF0A) & 1;
+    TCCR0A = 0;
+    DDRD &= ~_BV(6);
+
+    // Writing TCNT0 blocks the compare match of the next timer clock.
+    OCR0A = 10;
+    TCNT0 = 10;
+    TIFR0 = _BV(OCF0A);
+    TCCR0B = _BV(CS00);
+    __asm__ __volatile__("nop\nnop\nnop\nnop");
+    TCCR0B = 0;
+    const uint8_t blocked = (TIFR0 >> OCF0A) & 1;
+
+    // TSM holds the prescaler in reset, and the timer with it.
+    TCNT0 = 0;
+    GTCCR = _BV(TSM) | _BV(PSRSYNC);
+    TCCR0B = _BV(CS01);
+    delayMicroseconds(50);
+    const uint8_t held = TCNT0;
+    GTCCR = 0;
+    delayMicroseconds(50);
+    const uint8_t released = TCNT0 != 0;
+    TCCR0B = _BV(CS01) | _BV(CS00); // as the core leaves it
+    TCCR0A = _BV(WGM01) | _BV(WGM00);
+
+    // Pin change and INT1 on pins that the program drives itself.
+    DDRC |= _BV(2);
+    PCICR = 0;
+    PCMSK1 = _BV(PCINT10);
+    PCIFR = _BV(PCIF1);
+    PINC = _BV(2);
+    delayMicroseconds(1);
+    const uint8_t changed = (PCIFR >> PCIF1) & 1;
+    PCMSK1 = 0;
+    PCIFR = _BV(PCIF1);
+    DDRC &= ~_BV(2);
+    PORTC &= ~_BV(2);
+
+    DDRD |= _BV(3);
+    PORTD &= ~_BV(3);
+    EIMSK = 0;
+    EICRA = _BV(ISC11) | _BV(ISC10); // rising
+    EIFR = _BV(INTF1);
+    PORTD |= _BV(3);
+    delayMicroseconds(1);
+    const uint8_t rose = (EIFR >> INTF1) & 1;
+    EIFR = _BV(INTF1);
+    PORTD &= ~_BV(3);
+    delayMicroseconds(1);
+    const uint8_t fell = (EIFR >> INTF1) & 1;
+    EICRA = 0;
+    DDRD &= ~_BV(3);
+
+    // Without the sequence, WDE is not cleared and the period does not change.
+    wdt_reset();
+    WDTCSR = _BV(WDCE) | _BV(WDE);
+    WDTCSR = _BV(WDE) | _BV(WDP3);
+    WDTCSR = 0;
+    const uint8_t kept = WDTCSR;
+    wdt_reset();
+    wdt_disable();
+    sei();
+
+    ADMUX = _BV(REFS0) | _BV(ADLAR) | 0x0E; // the bandgap, left adjusted
+    ADCSRA = _BV(ADEN) | _BV(ADPS2) | _BV(ADPS1) | _BV(ADPS0);
+    delay(2);
+    ADCSRA |= _BV(ADSC);
+    loop_until_bit_is_clear(ADCSRA, ADSC);
+    const uint8_t left = ADCH;
+    const uint8_t done = (ADCSRA >> ADIF) & 1;
+    ADCSRA |= _BV(ADIF);
+    const uint8_t cleared = (ADCSRA >> ADIF) & 1;
+    ADMUX = _BV(REFS0);
+
+    report(F("temp_high_byte_alone"), alone);
+    report(F("temp_shared"), shared);
+    report(F("temp_compare_read"), compare);
+    report(F("icr1_write_without_top"), capture);
+    report(F("forced_compare_pin"), forced);
+    report(F("forced_compare_flag"), forcedFlag);
+    report(F("compare_blocked_by_write"), blocked);
+    report(F("tsm_holds_timer"), held);
+    report(F("tsm_released"), released);
+    report(F("pin_change_on_output"), changed);
+    report(F("int1_rising"), rose);
+    report(F("int1_not_falling"), fell);
+    report(F("watchdog_without_sequence"), kept);
+    report(F("adc_left_adjusted"), left);
+    report(F("adc_flag"), done);
+    report(F("adc_flag_cleared"), cleared);
+}
+
 void setup()
 {
     Serial.begin(115200);
@@ -658,6 +783,7 @@ void setup()
     twiSlave();
     uartModes();
     chip();
+    rules();
     TCCR1A = _BV(WGM10);
     TCCR1B = _BV(CS11) | _BV(CS10);
     TCNT1 = 0;
@@ -742,10 +868,10 @@ void setup()
 
     // Fast PWM with the compare value at the top stays high.
     pinMode(9, OUTPUT);
-    ICR1 = 999;
-    OCR1A = 999;
     TCCR1A = _BV(COM1A1) | _BV(WGM11);
     TCCR1B = _BV(WGM13) | _BV(WGM12) | _BV(CS11);
+    ICR1 = 999; // only now that it is the top
+    OCR1A = 999;
     delay(5);
     PCICR = 0;
     PCMSK0 = _BV(PCINT1);
