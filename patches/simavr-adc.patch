@@ -1,0 +1,40 @@
+diff --git a/simavr/sim/avr_adc.c b/simavr/sim/avr_adc.c
+index 425d5d3..52b4535 100644
+--- a/simavr/sim/avr_adc.c
++++ b/simavr/sim/avr_adc.c
+@@ -134,7 +134,9 @@ avr_adc_convert(struct avr_t * avr, avr_cycle_count_t when, void * param)
+                                 clipped = 0x1ff;
+                 }
+         } else {
+-            reg = (reg * (int32_t)0x3ff) / vref;	// scale to 10 bits
++            reg = (reg * (int32_t)0x400) / vref;	// scale to 10 bits
++            if (reg == 0x400) // the reference itself
++                reg = 0x3ff;
+             if (reg < 0 || reg > (int32_t)0x3ff)
+                 clipped = 0x3ff;
+         }
+@@ -307,8 +309,10 @@ avr_adc_write_adcsra(
+ 			AVR_LOG(avr, LOG_TRACE, "ADC: starting at %uKHz\n",
+                                 (avr->frequency >> div) / 13 / 100);
+ 		div = (1 << div);
+-		div *= (p->first ? 14 : 2);	// first conversion is longer
+                 p->current_prescale = div;
++		// A conversion takes 13 ADC clocks, and the first one 25: up to
++		// here the input is sampled, and 11 more give the result.
++		div *= (p->first ? 14 : 2);
+                 avr_cycle_timer_register(avr, div, avr_adc_convert, p);
+                 p->current_extras.bipolar =
+                         p->bin.reg && avr_regbit_get(avr, p->bin);
+diff --git a/simavr/sim/avr_adc.h b/simavr/sim/avr_adc.h
+index c9dbfa0..f4f1412 100644
+--- a/simavr/sim/avr_adc.h
++++ b/simavr/sim/avr_adc.h
+@@ -146,7 +146,7 @@ typedef struct avr_adc_t {
+ 
+         uint8_t                 current_muxi;
+         uint8_t                 current_refi;
+-        uint8_t                 current_prescale;
++        uint32_t                current_prescale; // CPU cycles of an ADC clock
+         struct {
+                 unsigned int bipolar : 1;      // BIN bit.
+                 unsigned int negate : 1;       // IPR bit.

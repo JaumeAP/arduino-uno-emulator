@@ -7,6 +7,8 @@
 
 #include <sim_avr.h>
 
+#include "UnoClock.h"
+
 // Calls at a given time of the board.
 class UnoEvents
 {
@@ -15,25 +17,28 @@ public:
     // negative number not to be called again.
     using Event = std::function<double(double now)>;
 
-    UnoEvents() = default;
+    explicit UnoEvents(const UnoClock &boardClock) : clock(boardClock) {}
     UnoEvents(const UnoEvents &) = delete;
     UnoEvents &operator=(const UnoEvents &) = delete;
 
     void attach(avr_t *chip) { avr = chip; }
-    // simavr forgets the events in a restart.
-    void restart();
+    // After a restart, where simavr forgets the events, or a change of the
+    // clock, which moves them.
+    void reschedule();
     void at(double time, Event event);
 
 private:
     struct Scheduled
     {
+        UnoEvents *owner;
         Event event;
-        avr_cycle_count_t next;
+        double next;
     };
 
     static avr_cycle_count_t onEvent(avr_t *, avr_cycle_count_t when, void *param);
     void schedule(Scheduled &scheduled);
 
+    const UnoClock &clock;
     avr_t *avr = nullptr;
     std::list<Scheduled> events;
 };

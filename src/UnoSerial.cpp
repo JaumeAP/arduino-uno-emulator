@@ -4,8 +4,6 @@
 
 #include <avr_uart.h>
 
-#include "UnoClock.h"
-
 static constexpr avr_io_addr_t UCSR0A_ADDRESS = 0xC0, UBRR0L_ADDRESS = 0xC4;
 
 void UnoSerial::attach(avr_t *chip)
@@ -40,8 +38,15 @@ void UnoSerial::onFull(avr_irq_t *, uint32_t value, void *param)
     if (value) ((UnoSerial *)param)->ready = false;
 }
 
+void UnoSerial::setAsleep(bool nowAsleep)
+{
+    asleep = nowAsleep;
+    if (asleep) toSend.clear();
+}
+
 void UnoSerial::send(const std::string &bytes)
 {
+    if (asleep) return;
     toSend.insert(toSend.end(), bytes.begin(), bytes.end());
     flush();
 }
@@ -60,9 +65,9 @@ void UnoSerial::flush()
     flushing = false;
 }
 
-double UnoSerial::baudRate() const
+double UnoSerial::baudRate(double cpuHz) const
 {
     const int divider = avr->data[UBRR0L_ADDRESS] | (avr->data[UBRR0L_ADDRESS + 1] & 0x0F) << 8;
     const bool doubleSpeed = avr->data[UCSR0A_ADDRESS] & 2;
-    return (double)UNO_CPU_HZ / (doubleSpeed ? 8 : 16) / (divider + 1);
+    return cpuHz / (doubleSpeed ? 8 : 16) / (divider + 1);
 }

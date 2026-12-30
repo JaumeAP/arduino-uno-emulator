@@ -9,8 +9,10 @@
 class UnoMeasurements
 {
 public:
-    // Before the program runs: it marks the RAM.
-    void attach(avr_t *chip);
+    void attach(avr_t *chip) { avr = chip; }
+    // At power-on, before the program runs. What a real RAM holds then is not
+    // known; this marks it.
+    void fillRam();
     void restart() { measuringOff = false; }
     // After each instruction.
     void watch();

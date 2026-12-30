@@ -6,7 +6,7 @@ sketch: what is wired to the board is up to you. No board is needed.
 
 ## Run a program
 
-It needs git, a C and C++ compiler, CMake 3.18 or later, and the AVR headers
+It needs git, a C and C++ compiler, CMake 3.19 or later, and the AVR headers
 of PlatformIO's `atmelavr` platform or of avr-libc.
 
 ```sh
@@ -14,13 +14,15 @@ cmake -S . -B build && cmake --build build
 build/run-uno .pio/build/uno/firmware.hex --seconds 5 --low 4 --analog 0 2.5
 ```
 
-The first build downloads simavr at a fixed version.
+The first build downloads simavr at a fixed version and corrects it with the files in `patches/`.
+`run-uno` with no arguments lists the other options, such as the EEPROM and the bootloader.
 
 ## Write a test
 
 `src/UnoEmulator.h` is the whole interface: pins, analog inputs, the serial
-port both ways, events at a given time, restarts, faults and measurements of
-RAM and of the time with interrupts off.
+port both ways, events at a given time, the reset button, the supply, the EEPROM,
+the bootloader, restarts, faults and measurements of RAM and of the time with
+interrupts off.
 
 ```cmake
 include(FetchContent)
@@ -47,11 +49,12 @@ cmake -S . -B build && cmake --build build && ctest --test-dir build --output-on
 ```
 
 CI runs it on Linux and macOS.
-Where the emulator differs from a real UNO: `docs/fidelity-audit.md`.
+How close the emulator is to a real UNO, and what is missing:
+`docs/fidelity-audit.md`.
 
 ## Not there
 
-Electrical levels, the USB chip, the bootloader and other boards. `chip()`
+Electrical behaviour, the USB chip and other boards. `chip()`
 gives simavr's own interface for what the class does not wrap.
 
 ## Licence

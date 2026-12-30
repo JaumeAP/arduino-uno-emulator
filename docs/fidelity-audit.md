@@ -1,65 +1,76 @@
 # Fidelity audit: emulator against a real Arduino UNO R3
 
-Audited at `122b24b`, simavr `f44723e` (v1.8). Method: probe sketches run on the
-emulator, compared with the ATmega328P datasheet values. Nothing was compared
-with a physical board.
+First audited at `122b24b`, simavr `f44723e` (v1.8). Method: probe sketches run
+on the emulator, compared with the ATmega328P datasheet values. Nothing was
+compared with a physical board: "real" below means the datasheet.
 
-## Confirmed differences
+## Differences found, all fixed
 
-| # | Behaviour | Real chip | Emulator | Cause |
-|---|---|---|---|---|
-| 1 | PWM on pins 9, 10 (Timer1) and 3, 11 (Timer2), phase-correct | 490 Hz, chosen duty | 9, 10: wrong duty and rate; 3, 11: no edges | simavr timer model (cause not traced) |
-| 2 | `pin()` while PWM is on | follows the waveform | pin 9 always low (pin 5 works) | follows from 1 |
-| 3 | `onPin` under PWM | once per change | twice per change (pin 5) | not traced |
-| 4 | ADC conversion, /128 | about 112 us per `analogRead` | about 18 us | `avr_adc.c`: 2 prescaler periods, not 13 |
-| 5 | UART 8N1 | 10 bits per byte | 11 bits, 10 % slower | `avr_uart.c` always adds a parity bit |
-| 6 | EEPROM write | 3.4 ms busy | instant | `avr_eeprom.c` clears `EEPE` at once |
-| 7 | Power-down sleep | timers stop | Timer0 wakes the chip | sleep modes not modelled |
-| 8 | `PRR` | stops the peripheral | Timer0 keeps counting | not modelled |
-| 9 | Temperature sensor | about 300 (314 mV at 25 C) | 0 | no input, not exposed |
+| # | Behaviour | It was | Fixed in |
+|---|---|---|---|
+| 1 | PWM on pins 3, 9, 10 and 11, phase correct, 490 Hz | no edges, or wrong duty and rate | `src/UnoTimers.cpp` |
+| 2 | `pin()` while PWM is on | stayed low | the same, and `patches/simavr-ioport.patch` |
+| 3 | `onPin` once per change | twice per change under PWM | `src/UnoPins.cpp`, `patches/simavr-ioport.patch` |
+| 4 | ADC conversion, 13 ADC clocks | 2 clocks | `patches/simavr-adc.patch` |
+| 5 | UART 8N1, 10 bits per byte | 11 bits | `patches/simavr-uart.patch` |
+| 6 | EEPROM write, 3.4 ms busy | instant | `patches/simavr-eeprom.patch` |
+| 7 | Sleep modes stop what the datasheet says, and wake after 16384 cycles | all like idle | `src/UnoSleep.cpp` |
+| 8 | `PRR` stops the timers | they went on | `src/UnoTimers.cpp` |
+| 9 | Temperature sensor | 0 | `setTemperature()` |
 
-Upstream simavr (`56ceb63`, 42 commits later) still has 4, 5 and 6 and has no
-change in the timer code.
+Found while fixing them, and fixed too:
 
-## Matched
+- A stopped timer lost its count; clear on compare match raised the overflow flag;
+  fast PWM took a new compare value at once instead of at the bottom.
+- The ADC divided by 1023 steps, not 1024: 2.5 V read 511, not 512.
+- `SLEEP` slept with `SE` clear.
+- `lpm` past the end of the flash read outside simavr's memory; it wraps.
+- A restart takes 65 ms, as the fuses of the UNO say.
+
+## The board
+
+| Part | Interface |
+|---|---|
+| Reset button, and the reset when a computer opens the serial port | `reset()` |
+| Power off and on, brown-out below 2.7 V, analog reference | `setSupply()` |
+| EEPROM from and to outside | `eeprom()`, `setEeprom()` |
+| Bootloader: the real Optiboot runs, and can load a program | `loadBootloader()` |
+| Tolerance of the ceramic resonator | `setClockError()` |
+| Voltages on digital, analog and comparator inputs | `setVoltage()` |
+
+The bootloader is not in this repository: without `loadBootloader()` the program
+starts at once, and sees in `MCUSR` a cause that Optiboot would have cleared.
+
+`tests/conformance` checks the first table and `tests/uno_test.cpp` the second;
+`ctest` runs both. A difference found later goes in `conformance_test.cpp` as
+known, which does not fail the test until it starts to match.
+
+## Matched from the start
 
 Cycle counts of `nop`, `rcall`/`ret`, `mul`, `lds`/`sts`, `push`/`pop`, `lpm`;
-toggle by `PINx`; ADC values with AVcc and 1.1 V references and bandgap;
-watchdog period and `MCUSR` after it; EEPROM kept across a watchdog restart;
-pin-change interrupt; input capture; fast PWM duty and rate (Timer0); TWI with no
-device.
+toggle by `PINx`; watchdog period and `MCUSR` after it; EEPROM kept across a
+watchdog restart; pin-change interrupt; input capture; TWI with no device.
 
-## Missing from the board (no way to do it today)
+## Still different
 
-- Reset button, and the DTR reset when the serial port is opened.
-- Power off and on again, keeping EEPROM; loading and saving EEPROM.
-- Optiboot: on an external reset it waits about 1 s and passes on no `MCUSR`.
-- Clock tolerance of the ceramic resonator.
-- Voltages on digital inputs and on the comparator pins.
-- Brown-out reset.
+- `PRR` stops only the timers, not the ADC, UART, SPI and TWI.
+- The ADC cannot be started by a timer, the comparator or an interrupt, only by
+  the program, free running or the ADC sleep mode.
+- The level of pin 1 does not follow the serial output, nor pin 0 the input. So a
+  pin-change interrupt on pin 0 does not wake the chip.
+- An edge on pins 2 and 3 wakes the chip from every sleep mode; the datasheet
+  promises it only for a low level.
+- A compare or top value set below a phase correct counter turns it round at
+  once.
 
 ## Not checked
 
-SPI timing at high rates, TWI timing and slaves, interrupt latency, Timer1 modes
-other than those above, `tone`, `pulseIn`, UART receive errors and overrun,
-analog pins used as digital inputs, fuses and the boot section.
+SPI timing at high rates, TWI timing and slaves, interrupt latency, `pulseIn`,
+UART receive errors and overrun.
 
 ## Cannot be exact
 
-Electrical behaviour (rise times, noise, current, floating pins) and the
-ATmega16U2 USB chip as hardware.
+Electrical behaviour (rise times, noise, current, floating pins), the contents of
+the RAM at power-on, and the ATmega16U2 USB chip as hardware.
 
-## Proposed order
-
-0. **Conformance suite**: one sketch and check per row above. If a real UNO is
-   available, run the same `.hex` on it and compare the serial output.
-1. **Timing**: rows 3 to 6.
-2. **PWM**: rows 1 and 2.
-3. **Power**: rows 7 and 8.
-4. **Board**: reset, power cycle, EEPROM, temperature, bootloader, clock.
-
-Step 0 is `tests/conformance`, run by `ctest`: a difference in the tables above is
-marked known there, and the mark goes when it is fixed.
-
-simavr fixes would live as patch files in this repository, applied by
-`FetchContent`, and be offered upstream.
+simavr's patches have not been offered upstream yet.

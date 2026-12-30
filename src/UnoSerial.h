@@ -23,7 +23,10 @@ public:
 
     void onByte(std::function<void(uint8_t byte)> callback) { received = std::move(callback); }
     void send(const std::string &bytes);
-    double baudRate() const;
+    // `cpuHz` is the clock of the chip.
+    double baudRate(double cpuHz) const;
+    // Asleep, the chip loses what is sent to it.
+    void setAsleep(bool nowAsleep);
 
 private:
     static void onOutput(avr_irq_t *, uint32_t value, void *param);
@@ -34,5 +37,5 @@ private:
     avr_t *avr = nullptr;
     std::function<void(uint8_t)> received;
     std::deque<uint8_t> toSend;
-    bool ready = false, flushing = false;
+    bool ready = false, flushing = false, asleep = false;
 };

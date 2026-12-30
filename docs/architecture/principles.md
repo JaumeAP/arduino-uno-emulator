@@ -11,7 +11,7 @@ firmware without a board. One author. (inferred: README.md, git log)
 2. The library never ends the host test process. (inferred: UnoEmulator.cpp
    guards against simavr doing so)
 3. The build is reproducible with nothing installed for simavr. (inferred:
-   pinned commit in CMakeLists.txt)
+   pinned commit in CMakeLists.txt; simavr is corrected by `patches/`)
 4. It works on macOS as well as Linux; CI runs both.
    (confirmed by user, 2026-12-29)
 
