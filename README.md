@@ -14,13 +14,14 @@ cmake -S . -B build && cmake --build build
 build/run-uno .pio/build/uno/firmware.hex --seconds 5 --low 4 --analog 0 2.5
 ```
 
-The first build downloads simavr at a fixed version and corrects it with the files in `patches/`.
+The first build downloads simavr at a fixed version and corrects it with the files in `patches/`;
+`tools/make-patches.sh` writes them again after an edit.
 `run-uno` with no arguments lists the other options, such as the EEPROM and the bootloader.
 
 ## Write a test
 
 `src/UnoEmulator.h` is the whole interface: pins, analog inputs, the serial
-port both ways, events at a given time, the reset button, the supply, the EEPROM,
+port both ways, SPI and I2C devices, events at a given time, the reset button, the supply, the EEPROM,
 the bootloader, restarts, faults and measurements of RAM and of the time with
 interrupts off.
 

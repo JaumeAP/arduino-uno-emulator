@@ -14,7 +14,6 @@
 #include <string>
 #include <vector>
 
-#include <avr_twi.h>
 
 #include "UnoEmulator.h"
 
@@ -86,6 +85,8 @@ static const Expected EXPECTED[] = {
     {"twi_error", 0, 0, false},
     {"twi_read_us", 290, 340, false},
     {"twi_device", 1121, 1121, false},
+    {"twi_device_stops", 2, 2, false},
+    {"spi_device", 0x42, 0x42, false},
     // The test is the other master of the bus.
     {"twi_slave_1", 0x60, 0x60, false},
     {"twi_slave_2", 0x80, 0x80, false},
@@ -133,41 +134,6 @@ struct Wave
 {
     int pin, level = -1, rises = 0, samples = 0, sampledHigh = 0;
     double firstRise = 0, lastRise = 0, rose = 0, high = 0, highAtRise = 0;
-};
-
-// A device on the I2C bus, by simavr's messages.
-struct Device
-{
-    avr_irq_t *bus;
-    bool chosen = false;
-    std::vector<uint8_t> bytes = {};
-    size_t next = 0;
-
-    static void onMessage(avr_irq_t *, uint32_t value, void *param)
-    {
-        Device &device = *(Device *)param;
-        avr_twi_msg_irq_t message;
-        message.u.v = value;
-        const auto &twi = message.u.twi;
-        const auto answer = [&](uint8_t what, uint8_t data) {
-            avr_raise_irq(device.bus + TWI_IRQ_INPUT, avr_twi_irq_msg(what, twi.addr, data));
-        };
-        if (twi.msg & TWI_COND_STOP) device.chosen = false;
-        if (twi.msg & TWI_COND_START)
-        {
-            device.chosen = twi.addr >> 1 == 0x42;
-            device.next = 0;
-            if (device.chosen) answer(TWI_COND_ACK, 1);
-        }
-        if (!device.chosen) return;
-        if (twi.msg & TWI_COND_WRITE)
-        {
-            device.bytes.push_back(twi.data + 1);
-            answer(TWI_COND_ACK, 1);
-        }
-        if (twi.msg & TWI_COND_READ)
-            answer(TWI_COND_READ, device.next < device.bytes.size() ? device.bytes[device.next++] : 0xFF);
-    }
 };
 
 // The test as a master of the I2C bus, on pins 18 (SDA) and 19 (SCL): a list of
@@ -243,8 +209,15 @@ int main(int argc, char **argv)
 
     board.setPin(8, false);
     board.setPin(2, true);
-    Device device = {avr_io_getirq(board.chip(), AVR_IOCTL_TWI_GETIRQ(0), 0)};
-    avr_irq_register_notify(device.bus + TWI_IRQ_OUTPUT, Device::onMessage, &device);
+    // At 0x42: it keeps what it gets, plus one, and gives it back.
+    std::vector<uint8_t> kept;
+    size_t given = 0;
+    UnoEmulator::I2cDevice device;
+    device.start = [&](bool) { given = 0; };
+    device.write = [&](uint8_t byte) { kept.push_back(byte + 1); return true; };
+    device.read = [&] { return given < kept.size() ? kept[given++] : (uint8_t)0xFF; };
+    device.stop = [&] { seen["twi_device_stops"]++; };
+    board.addI2cDevice(0x42, device);
 
     // What the sketch asks to be wired.
     bool looped = false, pulses = false;
@@ -339,6 +312,7 @@ int main(int argc, char **argv)
                 });
             });
         }
+        else if (line == "SPIDEVICE") board.onSpi([](uint8_t byte) { return (uint8_t)(byte + 1); });
         else if (line == "UARTEND") serialLooped = clocking = false;
         else if (line == "WDT") hung = board.seconds();
         else if (line == "DONE") done = true;

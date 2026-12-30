@@ -171,6 +171,24 @@ int main(int argc, char **argv)
     }
     std::remove("damaged.hex");
 
+    // Nor one that does not fit in the flash: a byte at 0x8000.
+    std::ofstream("big.hex") << ":01800000007F\n:00000001FF\n";
+    bool tooBig = false;
+    try { UnoEmulator none("big.hex"); }
+    catch (const std::runtime_error &) { tooBig = true; }
+    check(tooBig, "a program too big for the flash is refused");
+    std::remove("big.hex");
+    for (int address : {0x900, 0xFFFF})
+    {
+        UnoEmulator one(argv[1]);
+        bool readRefused = false, writeRefused = false;
+        try { one.read(address); }
+        catch (const std::out_of_range &) { readRefused = true; }
+        try { one.write(address, 0); }
+        catch (const std::out_of_range &) { writeRefused = true; }
+        check(readRefused && writeRefused, "no memory past the RAM");
+    }
+
     UnoEmulator board(argv[1]);
     std::string out;
     board.onSerial([&](uint8_t byte) { out += (char)byte; });

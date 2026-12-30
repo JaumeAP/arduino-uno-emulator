@@ -10,6 +10,7 @@
 #include <sim_avr.h>
 
 #include "UnoAdcTriggers.h"
+#include "UnoBuses.h"
 #include "UnoClock.h"
 #include "UnoClocks.h"
 #include "UnoEvents.h"
@@ -33,7 +34,7 @@ public:
     static constexpr int A0 = 14; // the pin numbers are Arduino's: 0 to 19
 
     // Throws std::runtime_error if the file cannot be read, or is not a whole
-    // .hex file.
+    // .hex file that fits in the flash.
     explicit UnoEmulator(const std::string &hexFile);
     ~UnoEmulator();
     UnoEmulator(const UnoEmulator &) = delete;
@@ -86,6 +87,20 @@ public:
     double baudRate() const { return serial.baudRate(); }
 
     // -------------------------
+    // SPI AND I2C
+    // -------------------------
+
+    // Devices that take and give whole bytes, at once. One that follows the
+    // waveforms is wired to the pins instead, with onPin() and setPin().
+
+    // Called with each byte that the program sends as SPI master; what it
+    // returns is what the program reads. Which chip is selected, pin() tells.
+    void onSpi(std::function<uint8_t(uint8_t byte)> exchange) { buses.onSpi(std::move(exchange)); }
+    // A device on the I2C bus, at its address of 7 bits.
+    using I2cDevice = UnoBuses::I2cDevice;
+    void addI2cDevice(int address, I2cDevice device) { buses.addI2c(address, std::move(device)); }
+
+    // -------------------------
     // THE BOARD
     // -------------------------
 
@@ -127,8 +142,9 @@ public:
     // watchdog restarts the board.
     void hang();
 
-    // Memory and registers, by their address in the data space.
-    uint8_t read(uint16_t address) const { return avr->data[address]; }
+    // Memory and registers, by their address in the data space, which ends at
+    // 0x8FF: past it, std::out_of_range.
+    uint8_t read(uint16_t address) const;
     void write(uint16_t address, uint8_t value);
 
     // -------------------------
@@ -143,7 +159,7 @@ public:
     double longestInterruptsOffUs() const { return measurements.longestInterruptsOffUs(); }
     void measureInterruptsOff() { measurements.measureInterruptsOff(); }
 
-    // simavr's own chip, for what is not here, such as its I2C.
+    // simavr's own chip, for what is not here.
     avr_t *chip() { return avr; }
 
 private:
@@ -165,6 +181,7 @@ private:
     UnoInterrupts interrupts;
     UnoSleep sleep{clocks};
     UnoMeasurements measurements;
+    UnoBuses buses;
     std::function<void()> startCallback;
 
     int starts = 0;

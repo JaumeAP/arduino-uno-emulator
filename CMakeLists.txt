@@ -61,6 +61,7 @@ target_compile_options(simavr PRIVATE $<IF:$<COMPILE_LANGUAGE:CXX>,-Wall,-w>)
 target_compile_options(simavr PRIVATE "$<$<COMPILE_LANGUAGE:C>:SHELL:-idirafter \"${AVR_INCLUDE}\">")
 
 add_library(uno_emulator STATIC src/UnoEmulator.cpp src/HexFile.cpp src/UnoAdcTriggers.cpp
+    src/UnoBuses.cpp
     src/UnoClocks.cpp src/UnoEvents.cpp src/UnoInterrupts.cpp
     src/UnoMeasurements.cpp src/UnoPins.cpp src/UnoSerial.cpp src/UnoSleep.cpp)
 target_compile_features(uno_emulator PUBLIC cxx_std_17)

@@ -84,8 +84,8 @@ watchdog restart; pin-change interrupt; input capture; TWI with no device.
   program, and `sendSerial()` waits for the program to switch the port on. With a
   rate it is a computer: it neither follows the program nor waits.
 - A device on the I2C bus is wired to pins 18 and 19, where it sees and moves
-  each bit, or speaks to `chip()` by simavr's messages (`TWI_IRQ_OUTPUT`,
-  `TWI_IRQ_INPUT`), answering at once. By messages it can only be a slave.
+  each bit, or is given to `addI2cDevice()`: then it takes whole bytes, answers
+  at once, and can only be a slave. `onSpi()` does the same for SPI.
 
 ## Cannot be exact
 
