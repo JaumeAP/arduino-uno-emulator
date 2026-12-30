@@ -30,8 +30,6 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       FLAGS: -fsanitize=address,undefined -fno-sanitize-recover=all
-      # simavr never frees the chip.
-      ASAN_OPTIONS: detect_leaks=0
     steps:
       - uses: actions/checkout@v4
       - name: Install PlatformIO

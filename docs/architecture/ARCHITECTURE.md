@@ -39,7 +39,8 @@ flowchart TD
   `UartFormat` and `SpiShifter` hold the rules that two of them follow, and
   `TwiMessageSlave` is the device that hears the TWI by messages.
 - **patches/** corrects simavr's ADC, comparator, EEPROM, external interrupts, flash
-  reads, interrupt response, ports, and the cycle in which loads and stores happen.
+  reads, interrupt response, ports, single-bit writes, and the cycle in which loads
+  and stores happen.
   `tools/make-patches.sh` writes them from an edited simavr.
   `cmake/PatchSimavr.cmake` applies them when CMake fetches simavr.
 - **uno_emulator** is the library. `UnoEmulator` (`src/UnoEmulator.h`) is its
