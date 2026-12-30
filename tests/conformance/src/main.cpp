@@ -337,6 +337,22 @@ static void latency()
     report("twi_read_us", micros() - t);
     const int first = Wire.read(), second = Wire.read();
     report("twi_device", got == 2 ? first * 100 + second : -1);
+
+    // A master that takes its time after the START: SCL waits for it.
+    const auto step = [](uint8_t control) {
+        TWCR = control | _BV(TWINT) | _BV(TWEN);
+        const unsigned long start = millis();
+        while (!(TWCR & _BV(TWINT)) && millis() - start < 5) {}
+        delayMicroseconds(20);
+        return TWCR & _BV(TWINT) ? TWSR & 0xF8 : -1;
+    };
+    report("twi_slow_start", step(_BV(TWSTA)));
+    TWDR = 0x42 << 1;
+    report("twi_slow_address", step(0));
+    TWDR = 7;
+    report("twi_slow_data", step(0));
+    TWCR = _BV(TWINT) | _BV(TWEN) | _BV(TWSTO);
+    delay(1);
     Wire.end();
 
     // A device on the SPI bus answers each byte with the next number.
@@ -375,6 +391,8 @@ static void twiSlave()
         statuses[count++] = status;
         if (status == 0x80 || status == 0x90) got += TWDR;
         if (status == 0xA8) TWDR = 0x5A;
+        // A slow routine: the master has to wait for TWINT to be cleared.
+        if (status == 0xA0) delayMicroseconds(200);
         TWCR = _BV(TWINT) | _BV(TWEA) | _BV(TWEN);
     }
     delay(2);

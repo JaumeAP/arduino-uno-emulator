@@ -85,7 +85,10 @@ static const Expected EXPECTED[] = {
     {"twi_error", 0, 0, false},
     {"twi_read_us", 290, 340, false},
     {"twi_device", 1121, 1121, false},
-    {"twi_device_stops", 2, 2, false},
+    {"twi_device_stops", 3, 3, false},
+    {"twi_slow_start", 0x08, 0x08, false},
+    {"twi_slow_address", 0x18, 0x18, false},
+    {"twi_slow_data", 0x28, 0x28, false},
     {"spi_device", 0x42, 0x42, false},
     // The test is the other master of the bus.
     {"twi_slave_1", 0x60, 0x60, false},
