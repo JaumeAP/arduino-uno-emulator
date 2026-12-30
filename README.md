@@ -21,7 +21,7 @@ The first build downloads simavr at a fixed version and corrects it with the fil
 ## Write a test
 
 `src/UnoEmulator.h` is the whole interface: pins, analog inputs, the serial
-port both ways, events at a given time, the reset button, the supply, the EEPROM,
+port both ways, SPI and I2C devices, events at a given time, the reset button, the supply, the EEPROM,
 the bootloader, restarts, faults and measurements of RAM and of the time with
 interrupts off.
 

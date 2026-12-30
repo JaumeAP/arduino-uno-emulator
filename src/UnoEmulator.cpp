@@ -68,6 +68,7 @@ UnoEmulator::UnoEmulator(const std::string &hexFile)
     clocks.attach(avr);
     triggers.attach(avr);
     interrupts.attach(avr);
+    buses.attach(avr);
     sleep.attach(avr);
     avr->run_cycle_limit = 1; // one instruction at a time
     avr->sleep = doNotWait;
@@ -176,6 +177,7 @@ void UnoEmulator::afterReset(avr_cycle_count_t cycle, uint8_t causes)
     events.reschedule();
     pins.restart();
     serial.restart();
+    buses.restart();
 }
 
 // -------------------------

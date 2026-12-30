@@ -339,6 +339,16 @@ static void latency()
     report("twi_device", got == 2 ? first * 100 + second : -1);
     Wire.end();
 
+    // A device on the SPI bus answers each byte with the next number.
+    mark("SPIDEVICE");
+    DDRB |= _BV(2) | _BV(3) | _BV(5);
+    SPCR = _BV(SPE) | _BV(MSTR);
+    SPDR = 0x41;
+    while (!(SPSR & _BV(SPIF))) {}
+    report("spi_device", SPDR);
+    SPCR = 0;
+    DDRB &= ~(_BV(2) | _BV(3) | _BV(5));
+
     // An edge on pin 2 wakes it from a power-down.
     EICRA = _BV(ISC01);
     EIFR = _BV(INTF0);
