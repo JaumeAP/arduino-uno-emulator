@@ -22,7 +22,7 @@ flowchart LR
 flowchart TD
     run[run-uno: src/run-uno.cpp] -->|calls| lib[UnoEmulator]
     t[uno_test: tests/uno_test.cpp] -->|calls| lib
-    lib -->|checks the file| hex[HexFile]
+    lib -->|reads the file| hex[HexFile]
     lib -->|delegates| parts[UnoPins, UnoSerial, UnoEvents, UnoSleep, UnoClocks, UnoAdcTriggers, UnoInterrupts, UnoMeasurements, UnoBuses]
     lib -->|runs| sim[simavr static library, patched]
     sim -->|avr_timer_init, avr_uart_init, avr_spi_init, avr_twi_init| own[UnoTimers, UnoUart, UnoSpi, UnoTwi]
@@ -55,7 +55,7 @@ flowchart TD
   - `UnoEvents`: calls at a given time.
   - `UnoBuses`: devices on the SPI and I2C buses that take and give whole bytes.
   - `UnoMeasurements`: untouched RAM and time with interrupts off.
-  - `HexFile`: reads Intel HEX, and refuses a file that is not whole.
+  - `HexFile`: reads Intel HEX, refuses a file that is not whole, and gives all that goes in the flash.
 - **run-uno** parses options and prints the serial output and a summary.
 - **simavr** is fetched at a pinned commit; `CMakeLists.txt` compiles only the
   ATmega328P and generates the two files simavr's own Makefile would.

@@ -7,6 +7,5 @@
 #include <string>
 
 // The bytes of an Intel HEX file by their address, or none if the file is not
-// whole. simavr ends the program on a file it cannot use, and loads a damaged
-// one up to the damage.
+// whole. What it gives is all that goes in the flash.
 std::map<uint32_t, uint8_t> readHex(const std::string &path);

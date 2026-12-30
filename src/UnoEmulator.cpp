@@ -8,12 +8,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <stdexcept>
 
 #include <avr_adc.h>
 #include <avr_eeprom.h>
-#include <sim_elf.h>
-#include <sim_hex.h>
 
 #include "HexFile.h"
 #include "UnoParts.h"
@@ -39,27 +38,25 @@ static void onlyErrors(avr_t *, const int level, const char *format, va_list arg
 // simavr would wait in real time.
 static void doNotWait(avr_t *, avr_cycle_count_t) {}
 
+// Puts in the flash the bytes that readHex accepted.
+static void program(avr_t *avr, const std::map<uint32_t, uint8_t> &code)
+{
+    for (const auto &[address, byte] : code) avr->flash[address] = byte;
+}
+
 UnoEmulator::UnoEmulator(const std::string &hexFile)
 {
-    // simavr ends the whole program if it cannot read the file, or if what is in
-    // it does not fit.
     const bool named = hexFile.size() >= 4 && hexFile.substr(hexFile.size() - 4) == ".hex";
     const std::map<uint32_t, uint8_t> code = named ? readHex(hexFile) : std::map<uint32_t, uint8_t>();
     if (code.empty()) throw std::runtime_error("not a .hex file: " + hexFile);
     if (code.rbegin()->first >= FLASH_END) throw std::runtime_error("too big for the flash: " + hexFile);
 
     avr_global_logger_set(onlyErrors);
-    elf_firmware_t firmware = {};
-    strcpy(firmware.mmcu, "atmega328p");
-    firmware.frequency = CPU_HZ;
-    firmware.vcc = firmware.avcc = firmware.aref = 5000;
-    sim_setup_firmware(hexFile.c_str(), 0, &firmware, "UnoEmulator");
-
     avr = avr_make_mcu_by_name("atmega328p");
     avr_init(avr);
-    avr_load_firmware(avr, &firmware);
-    // simavr stops at an empty line: all that readHex accepted goes in.
-    for (const auto &[address, byte] : code) avr->flash[address] = byte;
+    avr->frequency = CPU_HZ;
+    avr->vcc = avr->avcc = avr->aref = 5000; // mV
+    program(avr, code);
     avr->fuse[0] = LOW_FUSE;
     avr->fuse[1] = HIGH_FUSE;
     avr->fuse[2] = EXTENDED_FUSE;
@@ -250,7 +247,7 @@ void UnoEmulator::loadBootloader(const std::string &hexFile)
     const std::map<uint32_t, uint8_t> code = readHex(hexFile);
     if (code.empty() || code.begin()->first != BOOTLOADER_START || code.rbegin()->first >= FLASH_END)
         throw std::runtime_error("not a bootloader of the UNO: " + hexFile);
-    for (const auto &[address, byte] : code) avr->flash[address] = byte;
+    program(avr, code);
     avr->reset_pc = BOOTLOADER_START;
     if (!starts) avr->pc = BOOTLOADER_START;
 }
