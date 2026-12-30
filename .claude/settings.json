@@ -8,6 +8,12 @@
         "source": "directory",
         "path": "./vendor/claude-architecture-skills"
       }
+    },
+    "cursor-thermos": {
+      "source": {
+        "source": "directory",
+        "path": "./vendor/cursor-thermos"
+      }
     }
   }
 }
