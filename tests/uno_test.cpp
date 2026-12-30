@@ -410,6 +410,14 @@ int main(int argc, char **argv)
         check(text == "ready\r\n" && fresh.restarts() == 1, "only the watchdog ends a sleep with the interrupts off", text);
     }
 
+    // simavr ended the process at SBI on a bit of a register that has none.
+    {
+        std::ofstream("sbi.hex") << ":04000000DB9AFFCFB9\n:00000001FF\n"; // sbi PCIFR, 3
+        UnoEmulator sbi("sbi.hex");
+        check(sbi.runUntil(0.1), "SBI on a bit that no part has does nothing");
+        std::remove("sbi.hex");
+    }
+
     // simavr stops at an empty line of a .hex.
     {
         std::ofstream("blank.hex") << ":02000000FFCF30\n\n:02000200A895BF\n:00000001FF\n";

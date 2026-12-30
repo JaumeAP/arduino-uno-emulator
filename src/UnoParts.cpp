@@ -14,6 +14,17 @@ void endChip(avr_t *avr)
     Released released;
     avr_ioctl(avr, RELEASE, &released);
     avr_terminate(avr); // it still uses them
+
+    // The IRQs that avr_terminate() leaves, with their names and listeners.
+    // Those of the vectors are inside the parts, which are still here.
+    avr_int_table_t &table = avr->interrupts;
+    for (int i = 0; i < table.vector_count; i++) avr_free_irq(table.vector[i]->irq, AVR_INT_IRQ_COUNT);
+    avr_free_irq(table.irq, AVR_INT_IRQ_COUNT);
+    for (auto &io : avr->io)
+        if (io.irq) avr_free_irq(io.irq, 9); // the 8 bits of a register, and all of them
+    avr_free_irq(avr->irq, AVR_CORE_IRQ_COUNT);
+    free(avr->irq_pool.irq);
+    free(avr->data_names);
 }
 
 // Takes it out of the queue of 64 too. simavr would leave it there, where each

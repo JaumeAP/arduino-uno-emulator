@@ -1,0 +1,14 @@
+diff --git a/simavr/sim/sim_io.c b/simavr/sim/sim_io.c
+index 38aff33..395acc7 100644
+--- a/simavr/sim/sim_io.c
++++ b/simavr/sim/sim_io.c
+@@ -196,7 +196,8 @@ _avr_io_sbs_write(struct avr_t *avr,
+ {
+ 	struct bit_cb *cp = (struct bit_cb *)param + bit;
+ 
+-	if (cp)
++	// The other bits of the register have none: writing them does nothing.
++	if (cp->c)
+ 		cp->c(avr, bit, v, cp->param);
+ 	return 1; // 0 would cause a read-modify-write, known to be unsafe.
+ }
