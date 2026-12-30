@@ -23,6 +23,25 @@ void UnoPins::attach(avr_t *chip)
     avr = chip;
     ports = {portOf(avr, 'D'), portOf(avr, 'B'), portOf(avr, 'C')};
     avr_irq_register_notify(avr_io_getirq(avr, AVR_IOCTL_ADC_GETIRQ, ADC_IRQ_OUT_TRIGGER), onConversion, this);
+    // The comparator also sees what the program does with its pins.
+    for (int pin = 0; pin < PINS; pin++)
+        if (readByComparator(pin))
+        {
+            const Place place = placeOf(pin);
+            avr_irq_register_notify(place.port->io.irq + place.bit, onComparatorPin, this);
+        }
+}
+
+bool UnoPins::readByComparator(int pin)
+{
+    return pin == COMPARATOR_PINS[0] || pin == COMPARATOR_PINS[1] || pin >= FIRST_ANALOG;
+}
+
+void UnoPins::onComparatorPin(avr_irq_t *, uint32_t, void *param)
+{
+    UnoPins &pins = *(UnoPins *)param;
+    for (int pin = 0; pin < PINS; pin++)
+        if (readByComparator(pin)) pins.tellComparator(pin);
 }
 
 UnoPins::Place UnoPins::placeOf(int pin) const
@@ -46,7 +65,8 @@ void UnoPins::restart()
             avr_raise_irq(place.port->io.irq + place.bit, high[pin]);
         }
     refreshing = false;
-    for (int pin : COMPARATOR_PINS) tellComparator(pin);
+    for (int pin = 0; pin < PINS; pin++)
+        if (readByComparator(pin)) tellComparator(pin);
     for (Watch &watch : watches) watch.look();
 }
 
@@ -129,14 +149,13 @@ void UnoPins::onConversion(avr_irq_t *, uint32_t, void *param)
 
 void UnoPins::tellComparator(int pin)
 {
-    if (!driven[pin]) return;
     int input;
     if (pin == COMPARATOR_PINS[0]) input = ACOMP_IRQ_AIN0;
     else if (pin == COMPARATOR_PINS[1]) input = ACOMP_IRQ_AIN1;
     else if (pin >= FIRST_ANALOG) input = ACOMP_IRQ_ADC0 + pin - FIRST_ANALOG;
     else return;
     avr_raise_irq(avr_io_getirq(avr, AVR_IOCTL_ACOMP_GETIRQ, input),
-                  (uint32_t)lround(1000 * std::max(0.0, std::min(wired[pin], supply))));
+                  (uint32_t)lround(std::max(0.0, millivolts(pin))));
 }
 
 // -------------------------

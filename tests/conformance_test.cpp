@@ -154,6 +154,16 @@ static const Expected EXPECTED[] = {
     {"twi_write_collision", 1, 1},
     {"eeprom_address_while_writing", 104, 104},
     {"uart_receiver_off", 0, 0},
+    {"comparator_above", 1, 1},
+    {"comparator_below", 0, 0},
+    {"comparator_no_falling_flag", 0, 0},
+    {"comparator_rising_flag", 1, 1},
+    {"comparator_multiplexed", 0, 0},
+    {"adc_channel_locked", 1000, 1023},
+    {"sleep_without_enable", 1, 1},
+    {"noise_reduction_converts", 1, 1},
+    {"noise_reduction_stops_timer0", 1, 1},
+    {"pin_change_disabled_input", 0, 0},
     {"on_pin_repeated_calls", 0, 0},
     // PWM of analogWrite(pin, 64): the rate, and the share of the time high as
     // onPin() tells it and as pin() reads it.

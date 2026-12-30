@@ -26,8 +26,6 @@ Still different:
 - `OSCCAL` has no effect. The UNO runs on its resonator, and the register only
   trims the internal oscillator, which times EEPROM writes by an amount that the
   data sheet does not give.
-- A pin that `DIDR0` or `DIDR1` turns off still raises its pin change interrupt.
-- With `CLKPR` set, the start-up time on waking from sleep is not divided.
 
 ## Matrix
 
@@ -60,8 +58,8 @@ Still different:
 | `GPIOR2` | 4B | 00 | FF | not named |
 | `SPCR` | 4C | 00 | FF | conformance |
 | `SPSR` | 4D | 00 | 01 | conformance |
-| `ACSR` | 50 | 00 | CF | sketch |
-| `SMCR` | 53 | 00 | 0F | not named |
+| `ACSR` | 50 | 00 | CF | conformance, sketch |
+| `SMCR` | 53 | 00 | 0F | conformance |
 | `MCUSR` | 54 | 01 | 01 | conformance, sketch |
 | `MCUCR` | 55 | 00 | not tested: timed sequences (`BODS`, `IVCE`) | conformance |
 | `SPL` | 5D | FF | FF | not named |

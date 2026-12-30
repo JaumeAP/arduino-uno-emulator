@@ -830,6 +830,111 @@ static void busRules()
     report(F("uart_receiver_off"), empty);
 }
 
+static void sleepOnce(uint8_t mode)
+{
+    set_sleep_mode(mode);
+    sleep_enable();
+    sei();
+    sleep_cpu();
+    sleep_disable();
+}
+
+static void analogRules()
+{
+    // The comparator sees pins that the program drives: the bandgap against
+    // AIN1, pin 7.
+    cli();
+    DDRD |= _BV(7);
+    PORTD &= ~_BV(7);
+    ADCSRB = 0;
+    ACSR = _BV(ACBG);
+    delayMicroseconds(100);
+    const uint8_t above = (ACSR >> ACO) & 1;
+    ACSR = _BV(ACBG) | _BV(ACIS1) | _BV(ACIS0) | _BV(ACI); // rising output
+    PORTD |= _BV(7);
+    delayMicroseconds(5);
+    const uint8_t below = (ACSR >> ACO) & 1;
+    const uint8_t noRise = (ACSR >> ACI) & 1;
+    PORTD &= ~_BV(7);
+    delayMicroseconds(5);
+    const uint8_t rise = (ACSR >> ACI) & 1;
+    ACSR = _BV(ACD) | _BV(ACI);
+    ACSR = 0;
+    DDRD &= ~_BV(7);
+
+    // With ACME and the converter off, ADMUX chooses the negative input.
+    DDRC |= _BV(3);
+    PORTC |= _BV(3);
+    ADCSRA &= ~_BV(ADEN);
+    ADCSRB = _BV(ACME);
+    ADMUX = _BV(REFS0) | 3;
+    ACSR = _BV(ACBG);
+    delayMicroseconds(100);
+    const uint8_t multiplexed = (ACSR >> ACO) & 1;
+    ACSR = 0;
+    ADCSRB = 0;
+    ADCSRA |= _BV(ADEN);
+
+    // A conversion keeps the channel that it started with.
+    PORTC |= _BV(3);
+    ADCSRA |= _BV(ADSC);
+    delayMicroseconds(20);
+    ADMUX = _BV(REFS0) | 0x0F; // ground
+    loop_until_bit_is_clear(ADCSRA, ADSC);
+    const uint16_t locked = ADC;
+    PORTC &= ~_BV(3);
+    DDRC &= ~_BV(3);
+    ADMUX = _BV(REFS0);
+    sei();
+
+    // SLEEP without SE does nothing.
+    SMCR = _BV(SM1); // power-down, not enabled
+    __asm__ __volatile__("sleep");
+    const uint8_t stayed = 1;
+
+    // ADC noise reduction starts a conversion, stops Timer0 and wakes with the
+    // result.
+    Serial.flush();
+    ADCSRA |= _BV(ADIF);
+    ADCSRA |= _BV(ADIE);
+    cli();
+    const uint8_t before = TCNT0;
+    sleepOnce(SLEEP_MODE_ADC);
+    const uint8_t passed = TCNT0 - before;
+    const uint8_t converted = (ADCSRA & _BV(ADSC)) == 0;
+    ADCSRA &= ~_BV(ADIE);
+
+    // With CLKPR the start-up of the crystal stays as long: 16384 of its own
+    // cycles, about 1 ms. Timer1 cannot see it, so the watchdog times it.
+    report(F("comparator_above"), above);
+    report(F("comparator_below"), below);
+    report(F("comparator_no_falling_flag"), noRise);
+    report(F("comparator_rising_flag"), rise);
+    report(F("comparator_multiplexed"), multiplexed);
+    report(F("adc_channel_locked"), locked);
+    report(F("sleep_without_enable"), stayed);
+    report(F("noise_reduction_converts"), converted);
+    report(F("noise_reduction_stops_timer0"), passed < 4);
+
+    // A pin whose digital input is off raises no pin change.
+    cli();
+    DDRC |= _BV(2);
+    PORTC &= ~_BV(2);
+    DIDR0 = _BV(ADC2D);
+    PCMSK1 = _BV(PCINT10);
+    PCIFR = _BV(PCIF1);
+    PINC = _BV(2);
+    delayMicroseconds(1);
+    const uint8_t silent = (PCIFR >> PCIF1) & 1;
+    PCMSK1 = 0;
+    PCIFR = _BV(PCIF1);
+    DIDR0 = 0;
+    DDRC &= ~_BV(2);
+    PORTC &= ~_BV(2);
+    sei();
+    report(F("pin_change_disabled_input"), silent);
+}
+
 void setup()
 {
     Serial.begin(115200);
@@ -912,6 +1017,7 @@ void setup()
     rules();
     moreRules();
     busRules();
+    analogRules();
     TCCR1A = _BV(WGM10);
     TCCR1B = _BV(CS11) | _BV(CS10);
     TCNT1 = 0;

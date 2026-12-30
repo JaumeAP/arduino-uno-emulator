@@ -60,7 +60,7 @@ UnoSleep::Slept UnoSleep::pass(avr_cycle_count_t limit)
             const bool noCrystal = mode == POWER_DOWN || mode == POWER_SAVE;
             const bool standby = mode == STANDBY || mode == EXTENDED_STANDBY;
             state = State::WAKING;
-            awakeAt = avr->cycle + (noCrystal ? CRYSTAL_START : standby ? STANDBY_START : 0);
+            awakeAt = avr->cycle + (noCrystal ? CRYSTAL_START >> (avr->data[CLKPR] & 0x0F) : standby ? STANDBY_START : 0);
         }
     }
     if (state == State::WAKING)
