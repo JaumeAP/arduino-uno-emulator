@@ -4,8 +4,6 @@
 //   conformance_test <the .hex of tests/conformance>
 //
 // What the emulator does, against what a real UNO does (docs/fidelity-audit.md).
-// A difference already known does not fail the test; it fails when a known one
-// starts to match, so that the mark is taken away.
 
 #include <cmath>
 #include <cstdio>
@@ -21,120 +19,119 @@ struct Expected
 {
     const char *name;
     double low, high;
-    bool known; // the emulator is known to differ
 };
 
 static const Expected EXPECTED[] = {
-    {"reset_cause_at_power_on", 1, 1, false},
-    {"reset_cause_after_watchdog", 8, 8, false},
-    {"eeprom_after_watchdog", 77, 77, false},
-    {"watchdog_250ms_ms", 305, 345, false}, // and the 65 ms of the reset
-    {"cycles_10_nop", 10, 10, false},
-    {"cycles_rcall_ret", 9, 9, false},
-    {"cycles_mul", 3, 3, false},
-    {"cycles_lds_sts", 4, 4, false},
-    {"cycles_push_pop", 4, 4, false},
-    {"cycles_lpm", 3, 3, false},
-    {"timer_stopped_keeps_count", 1000, 1010, false},
-    {"timer_ctc_flags", 2, 2, false}, // OCF1A without TOV1
-    {"timer_compare_buffered", 0, 0, false},
-    {"timer2_phase_correct_half_us", 4078, 4082, false},
-    {"toggle_by_pin_register", 1, 1, false},
-    {"adc_1v_avcc", 203, 207, false},
-    {"adc_0v55_internal", 508, 516, false},
-    {"adc_bandgap", 223, 227, false},
-    {"adc_ground", 0, 1, false},
-    {"adc_temperature", 260, 400, false}, // 314 mV at 25 C
-    {"adc_100_reads_us", 10400, 12000, false},
-    {"eeprom_10_writes_us", 30000, 40000, false},
-    {"uart_200_bytes_9600_us", 204000, 212000, false},
-    {"twi_nobody_answers", 2, 2, false},
-    {"pin_change_interrupts", 1, 1, false},
-    {"input_capture_flag", 1, 1, false},
-    {"millis_with_timer0_off", 0, 1, false},
-    {"power_down_woken_by_watchdog", 1, 1, false},
-    {"power_save_woken_by_timer2", 1, 1, false},
-    {"extended_standby_woken_by_timer2", 1, 1, false},
-    {"int0_low_level_flag", 0, 0, false},
-    {"fast_pwm_at_top_changes", 0, 0, false},
-    {"sleep_without_enable_us", 0, 20, false},
+    {"reset_cause_at_power_on", 1, 1},
+    {"reset_cause_after_watchdog", 8, 8},
+    {"eeprom_after_watchdog", 77, 77},
+    {"watchdog_250ms_ms", 305, 345}, // and the 65 ms of the reset
+    {"cycles_10_nop", 10, 10},
+    {"cycles_rcall_ret", 9, 9},
+    {"cycles_mul", 3, 3},
+    {"cycles_lds_sts", 4, 4},
+    {"cycles_push_pop", 4, 4},
+    {"cycles_lpm", 3, 3},
+    {"timer_stopped_keeps_count", 1000, 1010},
+    {"timer_ctc_flags", 2, 2}, // OCF1A without TOV1
+    {"timer_compare_buffered", 0, 0},
+    {"timer2_phase_correct_half_us", 4078, 4082},
+    {"toggle_by_pin_register", 1, 1},
+    {"adc_1v_avcc", 203, 207},
+    {"adc_0v55_internal", 508, 516},
+    {"adc_bandgap", 223, 227},
+    {"adc_ground", 0, 1},
+    {"adc_temperature", 260, 400}, // 314 mV at 25 C
+    {"adc_100_reads_us", 10400, 12000},
+    {"eeprom_10_writes_us", 30000, 40000},
+    {"uart_200_bytes_9600_us", 204000, 212000},
+    {"twi_nobody_answers", 2, 2},
+    {"pin_change_interrupts", 1, 1},
+    {"input_capture_flag", 1, 1},
+    {"millis_with_timer0_off", 0, 1},
+    {"power_down_woken_by_watchdog", 1, 1},
+    {"power_save_woken_by_timer2", 1, 1},
+    {"extended_standby_woken_by_timer2", 1, 1},
+    {"int0_low_level_flag", 0, 0},
+    {"fast_pwm_at_top_changes", 0, 0},
+    {"sleep_without_enable_us", 0, 20},
     // Times are from the write on, and include the loop that waits.
-    {"spi_f2_cycles", 16, 28, false},
-    {"spi_f16_cycles", 128, 142, false},
-    {"spi_f128_cycles", 1024, 1038, false},
-    {"spi_loop_all_modes", 8, 8, false},
-    {"spi_collision", 1, 1, false},
-    {"spi_first_byte_stays", 1, 1, false},
-    {"spi_stopped_by_prr", 0, 0, false},
-    {"spi_register_closed", 1, 1, false},
-    {"spi_goes_on", 1, 1, false},
-    {"spi_goes_on_data", 0x77, 0x77, false},
-    {"spi_loses_the_bus", 1, 1, false},
-    {"spi_slave_receives", 0x5C, 0x5C, false},
-    {"spi_slave_sends", 0xA6, 0xA6, false},
-    {"adc_by_timer0_in_200ms", 194, 197, false},
-    {"adc_by_timer1_cycles", 1728, 1745, false},
-    {"adc_by_pin_2", 1, 1, false},
-    {"adc_stopped_by_prr", 1, 1, false},
-    {"adc_goes_on", 1, 1, false},
+    {"spi_f2_cycles", 16, 28},
+    {"spi_f16_cycles", 128, 142},
+    {"spi_f128_cycles", 1024, 1038},
+    {"spi_loop_all_modes", 8, 8},
+    {"spi_collision", 1, 1},
+    {"spi_first_byte_stays", 1, 1},
+    {"spi_stopped_by_prr", 0, 0},
+    {"spi_register_closed", 1, 1},
+    {"spi_goes_on", 1, 1},
+    {"spi_goes_on_data", 0x77, 0x77},
+    {"spi_loses_the_bus", 1, 1},
+    {"spi_slave_receives", 0x5C, 0x5C},
+    {"spi_slave_sends", 0xA6, 0xA6},
+    {"adc_by_timer0_in_200ms", 194, 197},
+    {"adc_by_timer1_cycles", 1728, 1745},
+    {"adc_by_pin_2", 1, 1},
+    {"adc_stopped_by_prr", 1, 1},
+    {"adc_goes_on", 1, 1},
     // 1 of the match, up to 1 of the NOP, 4, JMP 3, PUSH 2 and LDS 2
-    {"interrupt_response", 11, 14, false},
-    {"top_below_the_counter", 1, 1, false},
-    {"late_enable_interrupts", 1, 1, false},
-    {"eeprom_ready_interrupts", 3, 3, false},
-    {"pulse_in_us", 498, 502, false},
-    {"twi_address_us", 110, 160, false}, // Wire polls for the stop each 10 us
+    {"interrupt_response", 11, 14},
+    {"top_below_the_counter", 1, 1},
+    {"late_enable_interrupts", 1, 1},
+    {"eeprom_ready_interrupts", 3, 3},
+    {"pulse_in_us", 498, 502},
+    {"twi_address_us", 110, 160}, // Wire polls for the stop each 10 us
     // 29 bits of 10 us, and the loop of Wire that waits
-    {"twi_two_bytes_us", 290, 340, false},
-    {"twi_error", 0, 0, false},
-    {"twi_read_us", 290, 340, false},
-    {"twi_device", 1121, 1121, false},
-    {"twi_device_stops", 3, 3, false},
-    {"twi_slow_start", 0x08, 0x08, false},
-    {"twi_slow_address", 0x18, 0x18, false},
-    {"twi_slow_data", 0x28, 0x28, false},
-    {"spi_device", 0x42, 0x42, false},
+    {"twi_two_bytes_us", 290, 340},
+    {"twi_error", 0, 0},
+    {"twi_read_us", 290, 340},
+    {"twi_device", 1121, 1121},
+    {"twi_device_stops", 3, 3},
+    {"twi_slow_start", 0x08, 0x08},
+    {"twi_slow_address", 0x18, 0x18},
+    {"twi_slow_data", 0x28, 0x28},
+    {"spi_device", 0x42, 0x42},
     // The test is the other master of the bus.
-    {"twi_slave_1", 0x60, 0x60, false},
-    {"twi_slave_2", 0x80, 0x80, false},
-    {"twi_slave_3", 0xA0, 0xA0, false},
-    {"twi_slave_4", 0xA8, 0xA8, false},
-    {"twi_slave_5", 0xC0, 0xC0, false},
-    {"twi_slave_6", 0x70, 0x70, false},
-    {"twi_slave_7", 0x90, 0x90, false},
-    {"twi_slave_8", 0xA0, 0xA0, false},
-    {"twi_slave_got", 0xB6, 0xB6, false},
-    {"twi_slave_acks", 5, 5, false},
-    {"twi_slave_sent", 0x5A, 0x5A, false},
-    {"twi_arbitration_lost", 0x38, 0x38, false},
+    {"twi_slave_1", 0x60, 0x60},
+    {"twi_slave_2", 0x80, 0x80},
+    {"twi_slave_3", 0xA0, 0xA0},
+    {"twi_slave_4", 0xA8, 0xA8},
+    {"twi_slave_5", 0xC0, 0xC0},
+    {"twi_slave_6", 0x70, 0x70},
+    {"twi_slave_7", 0x90, 0x90},
+    {"twi_slave_8", 0xA0, 0xA0},
+    {"twi_slave_got", 0xB6, 0xB6},
+    {"twi_slave_acks", 5, 5},
+    {"twi_slave_sent", 0x5A, 0x5A},
+    {"twi_arbitration_lost", 0x38, 0x38},
     // Pin 1 wired to pin 0, at 1 Mbit/s
-    {"uart_spi_cycles", 128, 142, false},
-    {"uart_spi_byte", 0xC3, 0xC3, false},
-    {"uart_sync_cycles", 150, 200, false},
-    {"uart_sync_byte", 0x5B, 0x5B, false},
-    {"uart_sync_slave_byte", 0x96, 0x96, false},
-    {"woken_by_edge", 1, 1, false},
-    {"on_pin_repeated_calls", 0, 0, false},
+    {"uart_spi_cycles", 128, 142},
+    {"uart_spi_byte", 0xC3, 0xC3},
+    {"uart_sync_cycles", 150, 200},
+    {"uart_sync_byte", 0x5B, 0x5B},
+    {"uart_sync_slave_byte", 0x96, 0x96},
+    {"woken_by_edge", 1, 1},
+    {"on_pin_repeated_calls", 0, 0},
     // PWM of analogWrite(pin, 64): the rate, and the share of the time high as
     // onPin() tells it and as pin() reads it.
-    {"pwm_3_hz", 475, 505, false},
-    {"pwm_3_duty", 23, 27, false},
-    {"pwm_3_read", 23, 27, false},
-    {"pwm_5_hz", 950, 1005, false},
-    {"pwm_5_duty", 23, 27, false},
-    {"pwm_5_read", 23, 27, false},
-    {"pwm_6_hz", 950, 1005, false},
-    {"pwm_6_duty", 23, 27, false},
-    {"pwm_6_read", 23, 27, false},
-    {"pwm_9_hz", 475, 505, false},
-    {"pwm_9_duty", 23, 27, false},
-    {"pwm_9_read", 23, 27, false},
-    {"pwm_10_hz", 475, 505, false},
-    {"pwm_10_duty", 23, 27, false},
-    {"pwm_10_read", 23, 27, false},
-    {"pwm_11_hz", 475, 505, false},
-    {"pwm_11_duty", 23, 27, false},
-    {"pwm_11_read", 23, 27, false},
+    {"pwm_3_hz", 475, 505},
+    {"pwm_3_duty", 23, 27},
+    {"pwm_3_read", 23, 27},
+    {"pwm_5_hz", 950, 1005},
+    {"pwm_5_duty", 23, 27},
+    {"pwm_5_read", 23, 27},
+    {"pwm_6_hz", 950, 1005},
+    {"pwm_6_duty", 23, 27},
+    {"pwm_6_read", 23, 27},
+    {"pwm_9_hz", 475, 505},
+    {"pwm_9_duty", 23, 27},
+    {"pwm_9_read", 23, 27},
+    {"pwm_10_hz", 475, 505},
+    {"pwm_10_duty", 23, 27},
+    {"pwm_10_read", 23, 27},
+    {"pwm_11_hz", 475, 505},
+    {"pwm_11_duty", 23, 27},
+    {"pwm_11_read", 23, 27},
 };
 
 struct Wave
@@ -339,7 +336,7 @@ int main(int argc, char **argv)
         seen["twi_slave_sent"] = std::stoi(master.read.substr(3, 8), nullptr, 2);
     }
 
-    int failures = 0, known = 0;
+    int failures = 0;
     for (const Expected &expected : EXPECTED)
     {
         const auto found = seen.find(expected.name);
@@ -350,12 +347,10 @@ int main(int argc, char **argv)
             continue;
         }
         const bool matches = found->second >= expected.low && found->second <= expected.high;
-        const char *result = matches ? (expected.known ? "FAILED, matches now" : "ok")
-                                     : (expected.known ? "known" : "FAILED");
-        printf("%s: %s %g (a UNO: %g to %g)\n", result, expected.name, found->second, expected.low, expected.high);
-        failures += matches == expected.known;
-        known += !matches && expected.known;
+        printf("%s: %s %g (a UNO: %g to %g)\n", matches ? "ok" : "FAILED", expected.name, found->second, expected.low,
+               expected.high);
+        failures += !matches;
     }
-    printf("%d known differences, %d failures\n", known, failures);
+    printf("%d failures\n", failures);
     return failures ? 1 : 0;
 }
