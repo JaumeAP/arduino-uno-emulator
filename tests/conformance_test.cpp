@@ -53,6 +53,8 @@ static const Expected EXPECTED[] = {
     {"input_capture_flag", 1, 1, false},
     {"millis_with_timer0_off", 0, 1, false},
     {"power_down_woken_by_watchdog", 1, 1, false},
+    {"power_save_woken_by_timer2", 1, 1, false},
+    {"extended_standby_woken_by_timer2", 1, 1, false},
     {"sleep_without_enable_us", 0, 20, false},
     // Times are from the write on, and include the loop that waits.
     {"spi_f2_cycles", 16, 28, false},

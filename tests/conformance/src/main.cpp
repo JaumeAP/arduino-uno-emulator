@@ -26,6 +26,8 @@ void readResetCause()
 
 ISR(PCINT0_vect) { pinChanges++; }
 ISR(WDT_vect) { watchdogs++; }
+static volatile uint8_t timer2Overflows = 0;
+ISR(TIMER2_OVF_vect) { timer2Overflows++; }
 ISR(ADC_vect) { conversions++; }
 ISR(INT0_vect) { edges++; }
 ISR(EE_READY_vect)
@@ -594,6 +596,34 @@ void setup()
     wdt_disable();
     report("power_down_woken_by_watchdog", woke);
     report("sleep_without_enable_us", notAsleep);
+
+    // Timer2 goes on in power-save and in extended standby, and wakes the chip.
+    // The watchdog is there if it does not.
+    cli();
+    TCCR2A = 0;
+    TCCR2B = _BV(CS22) | _BV(CS21) | _BV(CS20);
+    wdt_reset();
+    WDTCSR = _BV(WDCE) | _BV(WDE);
+    WDTCSR = _BV(WDIE) | _BV(WDP2) | _BV(WDP1);
+    sei();
+    const uint8_t modes[] = {SLEEP_MODE_PWR_SAVE, SLEEP_MODE_EXT_STANDBY};
+    uint8_t woken[2];
+    for (uint8_t i = 0; i < 2; i++)
+    {
+        TCNT2 = 0;
+        TIFR2 = _BV(TOV2);
+        timer2Overflows = 0;
+        TIMSK2 = _BV(TOIE2);
+        set_sleep_mode(modes[i]);
+        sleep_mode();
+        woken[i] = timer2Overflows;
+        TIMSK2 = 0;
+    }
+    wdt_disable();
+    TCCR2B = 0;
+    set_sleep_mode(SLEEP_MODE_IDLE);
+    report("power_save_woken_by_timer2", woken[0]);
+    report("extended_standby_woken_by_timer2", woken[1]);
 
     mark("WDT");
     wdt_enable(WDTO_250MS);

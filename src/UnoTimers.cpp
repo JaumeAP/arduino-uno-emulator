@@ -513,9 +513,10 @@ extern "C" void avr_timer_init(avr_t *avr, avr_timer_t *regs)
     avr_register_io_write(avr, regs->overflow.enable.reg, onMaskWrite, timer);
 }
 
-void stopTimers(avr_t *avr)
+void stopTimers(avr_t *avr, bool keepTimer2)
 {
     eachTimer(avr, [&](Timer &timer) {
+        if (keepTimer2 && timer.number == 2) return;
         timer.sync();
         timer.asleep = true;
         timer.asleepSince = avr->cycle;
@@ -526,6 +527,7 @@ void stopTimers(avr_t *avr)
 void resumeTimers(avr_t *avr)
 {
     eachTimer(avr, [&](Timer &timer) {
+        if (!timer.asleep) return;
         timer.asleep = false;
         timer.prescalerStart += avr->cycle - timer.asleepSince;
         timer.schedule();

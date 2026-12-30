@@ -73,7 +73,8 @@ void UnoSleep::fallAsleep()
     if (mode == IDLE) return;
 
     stopped = true;
-    stopTimers(avr);
+    // Timer2 goes on, to wake the chip, in power-save and extended standby.
+    stopTimers(avr, mode == POWER_SAVE || mode == EXTENDED_STANDBY);
     const bool adcRuns = mode == ADC_NOISE_REDUCTION;
     for (UnoClocks::Part part : {UnoClocks::UART, UnoClocks::SPI, UnoClocks::TWI, UnoClocks::COMPARATOR})
         clocks.stopAsleep(part);
