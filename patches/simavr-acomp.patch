@@ -1,7 +1,16 @@
 diff --git a/simavr/sim/avr_acomp.c b/simavr/sim/avr_acomp.c
-index f3e14e1..1d50db9 100644
+index f3e14e1..4906b11 100644
 --- a/simavr/sim/avr_acomp.c
 +++ b/simavr/sim/avr_acomp.c
+@@ -45,7 +45,7 @@ avr_acomp_get_state(
+ 
+ 	// multiplexer is enabled if acme is set and adc is off
+ 	if (avr_regbit_get(avr, ac->acme) && !avr_regbit_get(avr, ac->aden)) {
+-		if (!avr_regbit_get(avr, ac->pradc)) {
++		if (!ac->mux_off && !avr_regbit_get(avr, ac->pradc)) {
+ 			uint8_t adc_i = avr_regbit_get_array(avr, ac->mux, ARRAY_SIZE(ac->mux));
+ 			if (adc_i < ac->mux_inputs && adc_i < ARRAY_SIZE(ac->adc_values)) {
+ 				negative_v = ac->adc_values[adc_i];
 @@ -105,8 +105,15 @@ avr_acomp_write_acsr(
  	void * param)
  {
@@ -18,3 +27,52 @@ index f3e14e1..1d50db9 100644
  
  	if (avr_regbit_get(avr, p->acic) != (p->timer_irq ? 1:0)) {
  		if (p->timer_irq) {
+@@ -135,6 +142,23 @@ avr_acomp_dependencies_changed(
+ 	avr_schedule_sync_state(p->io.avr, param);
+ }
+ 
++// Silicon erratum (DS80000855): setting ACME while MUX3 is 1 turns all the
++// multiplexers off until ACME is cleared.
++static void
++avr_acomp_acme_changed(
++	struct avr_irq_t * irq,
++	uint32_t value,
++	void * param)
++{
++	avr_acomp_t * p = (avr_acomp_t *)param;
++	if (value && !p->acme_was && (p->io.avr->data[p->mux[0].reg] & 8))	// MUX3
++		p->mux_off = 1;
++	if (!value)
++		p->mux_off = 0;
++	p->acme_was = value != 0;
++	avr_schedule_sync_state(p->io.avr, param);
++}
++
+ static void
+ avr_acomp_irq_notify(
+ 	struct avr_irq_t * irq,
+@@ -189,7 +213,11 @@ avr_acomp_reset(avr_io_t * port)
+ 
+ 	avr_acomp_register_dependencies(p, p->pradc);
+ 	avr_acomp_register_dependencies(p, p->aden);
+-	avr_acomp_register_dependencies(p, p->acme);
++	p->acme_was = p->mux_off = 0;
++	if (p->acme.reg)
++		avr_irq_register_notify(
++					avr_iomem_getirq(p->io.avr, p->acme.reg, NULL, p->acme.bit),
++					avr_acomp_acme_changed, p);
+ 
+ 	// mux
+ 	for (int i = 0; i < ARRAY_SIZE(p->mux); ++i) {
+diff --git a/simavr/sim/avr_acomp.h b/simavr/sim/avr_acomp.h
+index caa3c4e..c96d1fd 100644
+--- a/simavr/sim/avr_acomp.h
++++ b/simavr/sim/avr_acomp.h
+@@ -78,6 +78,7 @@ typedef struct avr_acomp_t {
+ 	uint16_t		adc_values[16];	// current values on the ADCs inputs
+ 	uint16_t		ain_values[2];  // current values on AIN inputs
+ 	avr_irq_t*		timer_irq;
++	uint8_t			acme_was, mux_off;	// erratum of ACME set with MUX3 set
+ } avr_acomp_t;
+ 
+ void avr_acomp_init(avr_t * avr, avr_acomp_t * port);

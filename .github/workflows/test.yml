@@ -25,3 +25,23 @@ jobs:
         run: cmake -S . -B build && cmake --build build -j4
       - name: Test
         run: ctest --test-dir build --output-on-failure
+
+  sanitizers:
+    runs-on: ubuntu-24.04
+    env:
+      FLAGS: -fsanitize=address,undefined -fno-sanitize-recover=all
+      # simavr never frees the chip.
+      ASAN_OPTIONS: detect_leaks=0
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install PlatformIO
+        run: pipx install platformio
+      - name: Compile the test sketch, which also installs the AVR headers
+        run: pio run -d tests/sketch
+      - name: Build
+        run: >
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
+          -DCMAKE_C_FLAGS="$FLAGS" -DCMAKE_CXX_FLAGS="$FLAGS" &&
+          cmake --build build -j4
+      - name: Test
+        run: ctest --test-dir build --output-on-failure

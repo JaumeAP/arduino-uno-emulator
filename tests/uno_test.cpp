@@ -277,6 +277,8 @@ int main(int argc, char **argv)
     check((answer = ask("o")) == "1\r\n", "analog comparator, higher", answer);
     board.setVoltage(7, 3);
     check((answer = ask("o")) == "0\r\n", "analog comparator, lower", answer);
+    board.setVoltage(14, 3);
+    check((answer = ask("u")) == "10\r\n", "ACME set with MUX3 set leaves no multiplexer", answer);
 
     check(abs(atoi((answer = ask("t")).c_str()) - 292) <= 2, "25 C", answer);
     board.setTemperature(85);
@@ -392,6 +394,41 @@ int main(int argc, char **argv)
         });
         fresh.runUntil(1.2);
         check(abs(calls - 101) <= 1, "an event that sets the clock is called once per period", std::to_string(calls));
+    }
+
+    // Asleep with the interrupts off, an interrupt does not wake the chip.
+    {
+        UnoEmulator fresh(argv[1]);
+        std::string text;
+        fresh.onSerial([&](uint8_t byte) { text += (char)byte; });
+        fresh.runUntil(0.1);
+        text.clear();
+        fresh.sendSerial("i");
+        fresh.runUntil(0.6);
+        check(text == "ready\r\n" && fresh.restarts() == 1, "only the watchdog ends a sleep with the interrupts off", text);
+    }
+
+    // simavr stops at an empty line of a .hex.
+    {
+        std::ofstream("blank.hex") << ":02000000FFCF30\n\n:02000200A895BF\n:00000001FF\n";
+        UnoEmulator blank("blank.hex");
+        check(blank.chip()->flash[2] == 0xA8 && blank.chip()->flash[3] == 0x95, "a .hex with an empty line is loaded whole");
+        std::remove("blank.hex");
+    }
+
+    // What is wired to a pin does not move with a reset or a power cut.
+    {
+        UnoEmulator fresh(argv[1]);
+        fresh.setPin(7, true);
+        fresh.setPin(8, false);
+        fresh.runUntil(0.1);
+        int moves = 0;
+        fresh.onPin(7, [&](bool) { moves++; });
+        fresh.reset();
+        fresh.runUntil(0.3);
+        check(moves == 0, "a reset moves no wired pin", std::to_string(moves));
+        fresh.setSupply(0);
+        check(!fresh.pin(8), "a grounded pin is low without supply");
     }
 
     bootloader(argv[1], argv[2]);

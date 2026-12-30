@@ -186,7 +186,10 @@ void Timer::tickAtEvent()
     {
         if (hit[channel])
         {
-            matched(channel, rising);
+            // In fast PWM a compare value at the top leaves the pin as the bottom sets it.
+            const bool ignored = mode.counting == Counting::Fast && compare[channel] >= limit &&
+                                 (output(channel) == CLEAR || output(channel) == SET);
+            if (!ignored) matched(channel, rising);
             avr_raise_interrupt(avr(), &regs->comp[channel].interrupt);
         }
         const Output what = output(channel);

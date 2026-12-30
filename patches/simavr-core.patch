@@ -1,5 +1,5 @@
 diff --git a/simavr/sim/sim_core.c b/simavr/sim/sim_core.c
-index fbc6bbe..b2b9612 100644
+index fbc6bbe..2bc6cb6 100644
 --- a/simavr/sim/sim_core.c
 +++ b/simavr/sim/sim_core.c
 @@ -394,6 +394,42 @@ static inline uint8_t _avr_get_ram(avr_t * avr, uint16_t addr)
@@ -219,3 +219,12 @@ index fbc6bbe..b2b9612 100644
  									}
  									}
  									cycle++;
+@@ -1603,7 +1639,7 @@ run_one_again:
+ 					}
+ 					if (branch) {
+ 						cycle++; // 2 cycles if taken, 1 otherwise
+-						new_pc = new_pc + (o << 1);
++						new_pc = new_pc + o * 2; // o can be negative
+ 					}
+ 				}	break;
+ 				case 0xf800:
