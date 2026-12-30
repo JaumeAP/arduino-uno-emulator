@@ -29,7 +29,7 @@ struct Uart
     avr_uart_t *regs;
     avr_ioport_t *port;
     LastingInterrupt ready, received; // UDRE and RXC
-    bool stopped;
+    ClockStop power;
 
     // The transmitter: what waits, and the bits that are going out.
     bool waiting, sending;
@@ -204,7 +204,7 @@ void Uart::connectClock()
 // One edge sends a bit and the other one reads one.
 void Uart::clock(bool level)
 {
-    if (stopped || !synchronous()) return;
+    if (power.stopped || !synchronous()) return;
     if (level != (bool)(c() & UCPOL))
     {
         if (!sending) return;
@@ -293,7 +293,7 @@ avr_cycle_count_t onLook(avr_t *, avr_cycle_count_t when, void *param) { return 
 void onReceivePin(avr_irq_t *irq, uint32_t value, void *param)
 {
     Uart &uart = *(Uart *)param;
-    if (irq->value && !value && !uart.stopped && !uart.receiving && (uart.b() & RXEN) && !uart.synchronous() &&
+    if (irq->value && !value && !uart.power.stopped && !uart.receiving && (uart.b() & RXEN) && !uart.synchronous() &&
         !uart.spiMaster())
         uart.startBit();
 }
@@ -389,7 +389,7 @@ void Uart::stopReceiving()
 uint8_t onDataRead(avr_t *avr, avr_io_addr_t address, void *param)
 {
     Uart &uart = *(Uart *)param;
-    if (uart.count && !uart.stopped)
+    if (uart.count && !uart.power.stopped)
     {
         avr->data[address] = uart.buffer[0].data;
         uart.buffer[0] = uart.buffer[1];
@@ -404,7 +404,7 @@ uint8_t onDataRead(avr_t *avr, avr_io_addr_t address, void *param)
 void onByteIn(avr_irq_t *, uint32_t value, void *param)
 {
     Uart &uart = *(Uart *)param;
-    if (!uart.stopped && (uart.b() & RXEN))
+    if (!uart.power.stopped && (uart.b() & RXEN))
         uart.take({(uint16_t)(value & 0x1FF), (uint8_t)(value & UART_INPUT_FE ? FE : 0)});
 }
 
@@ -465,7 +465,8 @@ void onReset(avr_io_t *io)
     avr_cycle_timer_cancel(avr, onSpiHalf, &uart);
     uart.clockLevel = false;
     uart.port = portOf(avr, 'D');
-    uart.stopped = uart.waiting = uart.sending = uart.receiving = uart.lost = false;
+    uart.power.restart();
+    uart.waiting = uart.sending = uart.receiving = uart.lost = false;
     uart.count = 0;
     uart.samplingStart = 0;
     avr->data[uart.regs->r_ucsra] = UDRE;
@@ -479,7 +480,7 @@ void onReset(avr_io_t *io)
 int onRequest(avr_io_t *io, uint32_t request, void *param)
 {
     if (request == STOP_CLOCK && !strcmp(((StopClock *)param)->kind, io->kind))
-        ((Uart *)io)->stopped = ((StopClock *)param)->stopped;
+        ((Uart *)io)->power.handle(io, *(StopClock *)param, {onBitOut, onLook, onClockHalf, onSpiHalf});
     if (request == RELEASE) ((Released *)param)->emplace_back((Uart *)io);
     return -1;
 }

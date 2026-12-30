@@ -13,7 +13,8 @@
 
 using namespace m328p;
 
-static constexpr const char *KINDS[UnoClocks::PARTS] = {UART_KIND, SPI_KIND, TWI_KIND, "adc", "ac", "eeprom"};
+static constexpr const char *KINDS[UnoClocks::PARTS] = {TIMER_KIND, TIMER2_KIND, UART_KIND, SPI_KIND,
+                                                     TWI_KIND,   "adc",       "ac",      "eeprom"};
 
 // What each bit of PRR stops: a part, or a timer, which looks at PRR itself.
 struct Power
@@ -82,7 +83,9 @@ void UnoClocks::stop(Part part, Reason reason)
     stopped[part] |= reason;
     if (!ran) return;
     since[part] = avr->cycle;
-    for (const avr_cycle_timer_slot_t *slot = avr->cycle_timers.timer; slot; slot = slot->next)
+    // simavr's parts cannot stop: their timers are taken from them. Ours stop
+    // theirs when told.
+    for (const avr_cycle_timer_slot_t *slot = avr->cycle_timers.timer; part >= ADC && slot; slot = slot->next)
         if (isKind(avr, slot->param, KINDS[part])) pending[part].push_back({slot->timer, slot->param, slot->when});
     for (const Pending &action : pending[part]) avr_cycle_timer_cancel(avr, action.action, action.param);
     StopClock request = {KINDS[part], true};

@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "UnoParts.h"
 
+#include <algorithm>
 #include <cstring>
+
+#include <sim_cycle_timers.h>
 
 DEFINE_FIFO(avr_int_vector_p, avr_int_pending);
 
@@ -31,6 +34,25 @@ void cancelInterrupt(avr_t *avr, avr_int_vector_t *vector)
     avr_regbit_clear(avr, vector->raised);
     avr_clear_interrupt(avr, vector);
     unqueue(avr, vector);
+}
+
+void ClockStop::handle(avr_io_t *io, const StopClock &request, std::initializer_list<avr_cycle_timer_t> timers)
+{
+    stopped = request.stopped;
+    if (stopped)
+    {
+        for (avr_cycle_timer_t action : timers)
+        {
+            const avr_cycle_count_t status = avr_cycle_timer_status(io->avr, action, io);
+            if (!status) continue;
+            parked.push_back({action, status - 1});
+            avr_cycle_timer_cancel(io->avr, action, io);
+        }
+        return;
+    }
+    for (const Parked &timer : parked)
+        avr_cycle_timer_register(io->avr, std::max<avr_cycle_count_t>(timer.left, 1), timer.action, io);
+    parked.clear();
 }
 
 void LastingInterrupt::attach(avr_t *chip, avr_int_vector_t *of)

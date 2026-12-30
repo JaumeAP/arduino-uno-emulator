@@ -87,6 +87,7 @@ struct Twi
     avr_twi_t *regs;
     avr_ioport_t *port;
     LastingInterrupt interrupt;
+    ClockStop power;
 
     bool sdaPull[2], sclPull; // who holds a line low
     bool sda, scl;            // the lines, as last seen
@@ -260,7 +261,7 @@ void Twi::requestStart()
 // Not stopped by a sleep mode: an address wakes the chip.
 avr_cycle_count_t onLook(avr_t *, avr_cycle_count_t, void *param)
 {
-    Twi &twi = **(Twi **)param;
+    Twi &twi = *(Twi *)param;
     twi.looking = false;
     twi.look();
     return 0;
@@ -269,11 +270,10 @@ avr_cycle_count_t onLook(avr_t *, avr_cycle_count_t, void *param)
 // The lines are read a cycle after they move, when all pins have their level.
 void onLine(avr_irq_t *, uint32_t, void *param)
 {
-    Twi **handle = (Twi **)param;
-    Twi &twi = **handle;
+    Twi &twi = *(Twi *)param;
     if (twi.looking || !twi.on()) return;
     twi.looking = true;
-    avr_cycle_timer_register(twi.avr(), 1, onLook, handle);
+    avr_cycle_timer_register(twi.avr(), 1, onLook, &twi);
 }
 
 void Twi::look()
@@ -647,18 +647,12 @@ void onMessage(avr_irq_t *, uint32_t value, void *param)
 
 // The looks at the lines have a parameter of their own, so that a sleep mode
 // does not stop them with the rest.
-struct Part
-{
-    Twi twi; // first
-    Twi *handle;
-};
-
 void onReset(avr_io_t *io)
 {
-    Part &part = *(Part *)io;
-    Twi &twi = part.twi;
+    Twi &twi = *(Twi *)io;
     avr_t *avr = io->avr;
-    avr_cycle_timer_cancel(avr, onLook, &part.handle);
+    avr_cycle_timer_cancel(avr, onLook, &twi);
+    twi.power.restart();
     twi.port = portOf(avr, 'C');
     twi.looking = twi.busy = twi.master = twi.lost = false;
     twi.deviceTalks = twi.deviceAcks = twi.deviceSends = false;
@@ -667,14 +661,16 @@ void onReset(avr_io_t *io)
     avr->data[twi.regs->r_twsr] = NO_STATE;
     avr->data[twi.regs->r_twdr] = 0xFF;
     avr->data[twi.regs->r_twar] = 0xFE;
-    avr_irq_register_notify(twi.port->io.irq + SDA, onLine, &part.handle);
-    avr_irq_register_notify(twi.port->io.irq + SCL, onLine, &part.handle);
+    avr_irq_register_notify(twi.port->io.irq + SDA, onLine, &twi);
+    avr_irq_register_notify(twi.port->io.irq + SCL, onLine, &twi);
     avr_irq_register_notify(io->irq + TWI_IRQ_INPUT, onMessage, &twi);
 }
 
 int onRequest(avr_io_t *io, uint32_t request, void *param)
 {
-    if (request == RELEASE) ((Released *)param)->emplace_back((Part *)io);
+    if (request == STOP_CLOCK && !strcmp(((StopClock *)param)->kind, io->kind))
+        ((Twi *)io)->power.handle(io, *(StopClock *)param, {onSecondHalf, onStart, onLowEnd, onHighEnd});
+    if (request == RELEASE) ((Released *)param)->emplace_back((Twi *)io);
     return -1;
 }
 
@@ -693,9 +689,8 @@ extern "C" uint32_t avr_twi_irq_msg(uint8_t msg, uint8_t addr, uint8_t data)
 
 extern "C" void avr_twi_init(avr_t *avr, avr_twi_t *regs)
 {
-    Part *part = new Part();
-    Twi &twi = part->twi;
-    part->handle = &twi;
+    Twi *part = new Twi();
+    Twi &twi = *part;
     twi.io.kind = TWI_KIND;
     twi.io.irq_names = const_cast<const char **>(IRQ_NAMES);
     twi.io.reset = onReset;

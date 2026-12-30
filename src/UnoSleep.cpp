@@ -7,7 +7,6 @@
 #include <sim_io.h>
 
 #include "Atmega328p.h"
-#include "UnoTimers.h"
 
 using namespace m328p;
 
@@ -74,8 +73,9 @@ void UnoSleep::fallAsleep()
     if (mode == IDLE) return;
 
     stopped = true;
+    clocks.stopAsleep(UnoClocks::TIMERS);
     // Timer2 goes on, to wake the chip, in power-save and extended standby.
-    stopTimers(avr, mode == POWER_SAVE || mode == EXTENDED_STANDBY);
+    if (mode != POWER_SAVE && mode != EXTENDED_STANDBY) clocks.stopAsleep(UnoClocks::TIMER2);
     const bool adcRuns = mode == ADC_NOISE_REDUCTION;
     for (UnoClocks::Part part : {UnoClocks::UART, UnoClocks::SPI, UnoClocks::TWI, UnoClocks::COMPARATOR})
         clocks.stopAsleep(part);
@@ -98,7 +98,6 @@ void UnoSleep::wakeUp()
 {
     if (stopped)
     {
-        resumeTimers(avr);
         clocks.wakeUp();
     }
     restart();

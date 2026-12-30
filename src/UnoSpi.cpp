@@ -27,7 +27,7 @@ struct Spi
     avr_io_t io; // first, so that simavr's pointer to it is one to the port
     avr_spi_t *regs;
     avr_ioport_t *port;
-    bool stopped;
+    ClockStop power;
 
     bool moving;         // a byte is on its way
     SpiShifter shift;
@@ -118,7 +118,7 @@ void Spi::byteDone()
 void onByteIn(avr_irq_t *, uint32_t value, void *param)
 {
     Spi &spi = *(Spi *)param;
-    if (!spi.on() || spi.stopped) return;
+    if (!spi.on() || spi.power.stopped) return;
     if (spi.master())
     {
         spi.received = value;
@@ -131,7 +131,7 @@ void onByteIn(avr_irq_t *, uint32_t value, void *param)
 // As a slave, with the clock of another one.
 void Spi::clockEdge(bool level)
 {
-    if (stopped || !selected()) return;
+    if (power.stopped || !selected()) return;
     const bool leading = level != idleClock();
     if (leading == phase())
     {
@@ -145,7 +145,7 @@ void Spi::clockEdge(bool level)
 
 void Spi::checkSelect()
 {
-    if (!on() || stopped) return;
+    if (!on() || power.stopped) return;
     if (!master())
     {
         moving = false;
@@ -188,7 +188,7 @@ void clearSeen(Spi &spi)
 uint8_t onDataRead(avr_t *avr, avr_io_addr_t address, void *param)
 {
     Spi &spi = *(Spi *)param;
-    if (!spi.stopped) clearSeen(spi);
+    if (!spi.power.stopped) clearSeen(spi);
     avr->data[address] = spi.received;
     return avr_core_watch_read(avr, address);
 }
@@ -217,7 +217,7 @@ void onDataWrite(avr_t *avr, avr_io_addr_t, uint8_t value, void *param)
 uint8_t onStatusRead(avr_t *avr, avr_io_addr_t address, void *param)
 {
     Spi &spi = *(Spi *)param;
-    if (!spi.stopped && (spi.status() & (SPIF | WCOL))) spi.seen = true;
+    if (!spi.power.stopped && (spi.status() & (SPIF | WCOL))) spi.seen = true;
     return avr_core_watch_read(avr, address);
 }
 
@@ -253,7 +253,8 @@ void onReset(avr_io_t *io)
     Spi &spi = *(Spi *)io;
     avr_cycle_timer_cancel(io->avr, onHalf, &spi);
     spi.port = portOf(io->avr, 'B');
-    spi.stopped = spi.moving = spi.seen = spi.mosi = spi.miso = false;
+    spi.power.restart();
+    spi.moving = spi.seen = spi.mosi = spi.miso = false;
     spi.shift = {};
     spi.received = 0;
     avr_irq_register_notify(spi.port->io.irq + SCK, onClockPin, &spi);
@@ -264,7 +265,7 @@ void onReset(avr_io_t *io)
 int onRequest(avr_io_t *io, uint32_t request, void *param)
 {
     if (request == STOP_CLOCK && !strcmp(((StopClock *)param)->kind, io->kind))
-        ((Spi *)io)->stopped = ((StopClock *)param)->stopped;
+        ((Spi *)io)->power.handle(io, *(StopClock *)param, {onHalf});
     if (request == RELEASE) ((Released *)param)->emplace_back((Spi *)io);
     return -1;
 }

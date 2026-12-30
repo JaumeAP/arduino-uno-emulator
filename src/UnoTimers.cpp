@@ -1,6 +1,5 @@
 // Copyright (C) 2026 Jaume Puig
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "UnoTimers.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -441,6 +440,20 @@ static void onCapturePin(avr_irq_t *irq, uint32_t value, void *param)
 // THE PART OF THE CHIP
 // -------------------------
 
+// The clock of a sleep mode, which stops the count where it is.
+static void stopClock(Timer &timer, bool stopped)
+{
+    if (stopped == timer.asleep) return;
+    if (stopped)
+    {
+        timer.sync();
+        timer.asleepSince = timer.avr()->cycle;
+    }
+    else timer.prescalerStart += timer.avr()->cycle - timer.asleepSince;
+    timer.asleep = stopped;
+    timer.schedule();
+}
+
 static void onReset(avr_io_t *io)
 {
     Timer &timer = *(Timer *)io;
@@ -478,6 +491,12 @@ extern "C" void avr_timer_init(avr_t *avr, avr_timer_t *regs)
     timer->io.irq_names = const_cast<const char **>(IRQ_NAMES);
     timer->io.reset = onReset;
     timer->io.ioctl = [](avr_io_t *io, uint32_t request, void *param) {
+        if (request == STOP_CLOCK)
+        {
+            const StopClock &clock = *(StopClock *)param;
+            const char *mine = ((Timer *)io)->number == 2 ? TIMER2_KIND : TIMER_KIND;
+            if (!strcmp(clock.kind, mine)) stopClock(*(Timer *)io, clock.stopped);
+        }
         if (request == RELEASE) ((Released *)param)->emplace_back((Timer *)io);
         return -1;
     };
@@ -509,25 +528,4 @@ extern "C" void avr_timer_init(avr_t *avr, avr_timer_t *regs)
     avr_register_io_write(avr, regs->overflow.raised.reg, onFlagsWrite, timer);
     avr_register_io_bit_write(avr, regs->overflow.raised.reg, onFlagBit, timer);
     avr_register_io_write(avr, regs->overflow.enable.reg, onMaskWrite, timer);
-}
-
-void stopTimers(avr_t *avr, bool keepTimer2)
-{
-    eachTimer(avr, [&](Timer &timer) {
-        if (keepTimer2 && timer.number == 2) return;
-        timer.sync();
-        timer.asleep = true;
-        timer.asleepSince = avr->cycle;
-        timer.schedule();
-    });
-}
-
-void resumeTimers(avr_t *avr)
-{
-    eachTimer(avr, [&](Timer &timer) {
-        if (!timer.asleep) return;
-        timer.asleep = false;
-        timer.prescalerStart += avr->cycle - timer.asleepSince;
-        timer.schedule();
-    });
 }
