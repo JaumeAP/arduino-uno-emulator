@@ -74,12 +74,13 @@ public:
 
     void onSerial(std::function<void(uint8_t byte)> callback) { serial.onByte(std::move(callback)); }
     // Goes bit by bit on pin 0, one byte after another, from when the program has
-    // the port on. As with a real board, a program that does not read in time
+    // the port on, or at once after setSerialRate(). As with a real board, a program that does not read in time
     // loses bytes, and so does a chip in a deep sleep. What is waiting is lost in
     // a restart.
     void sendSerial(const std::string &bytes) { serial.send(bytes); }
-    // Sends at that rate, in bits per second, whatever the program set; 0 goes
-    // back to that of the program.
+    // Makes the other end a computer set to that rate, in bits per second: it
+    // sends and reads at it, whatever the program set, and without waiting for the
+    // program. 0 goes back to the rate of the program.
     void setSerialRate(double bauds) { serial.setRate(bauds); }
     // The rate the program set, which is not exactly the one it asked for.
     double baudRate() const { return serial.baudRate(); }

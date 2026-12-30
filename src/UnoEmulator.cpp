@@ -139,7 +139,6 @@ void UnoEmulator::started()
     if (hung) memcpy(avr->flash + hungAt, replaced, 2);
     hung = false;
     measurements.restart();
-    serial.restart();
     if (startCallback) startCallback();
 }
 

@@ -10,7 +10,8 @@
 #include <sim_interrupts.h>
 
 // What the parts of the chip that are written here, in place of simavr's, have
-// in common: UnoTimers, UnoUart and UnoSpi.
+// in common: UnoTimers, UnoUart,
+// UnoSpi and UnoTwi.
 
 // They hear these through avr_ioctl(), and answer -1 so that all of them do.
 enum : uint32_t
@@ -20,7 +21,7 @@ enum : uint32_t
 };
 
 // How simavr calls the kinds of part.
-static constexpr const char *UART_KIND = "uart", *SPI_KIND = "spi";
+static constexpr const char *UART_KIND = "uart", *SPI_KIND = "spi", *TWI_KIND = "twi";
 
 // The part of that kind loses its clock, or has it back.
 struct StopClock

@@ -10,7 +10,7 @@
 
 #include "UnoParts.h"
 
-static constexpr const char *KINDS[UnoClocks::PARTS] = {UART_KIND, SPI_KIND, "twi", "adc", "ac", "eeprom"};
+static constexpr const char *KINDS[UnoClocks::PARTS] = {UART_KIND, SPI_KIND, TWI_KIND, "adc", "ac", "eeprom"};
 
 static constexpr avr_io_addr_t PRR = 0x64;
 

@@ -13,7 +13,8 @@
 #include "UnoPins.h"
 
 // The other end of the serial port of the board: the USB chip. What it sends
-// goes bit by bit on pin 0, whatever the chip is doing.
+// goes bit by bit on pin 0, whatever the chip is doing, and what it gets is
+// what it reads on pin 1.
 class UnoSerial
 {
 public:
@@ -32,7 +33,10 @@ public:
     double baudRate() const;
 
 private:
-    static void onOutput(avr_irq_t *, uint32_t value, void *param);
+    static avr_cycle_count_t onSample(avr_t *, avr_cycle_count_t when, void *param);
+    void startBit();
+    double bitCycles() const;
+    bool listening() const;
     static void onEnable(avr_irq_t *, uint32_t enabled, void *param);
     static avr_cycle_count_t onBit(avr_t *, avr_cycle_count_t when, void *param);
     void begin(avr_cycle_count_t delay);
@@ -48,4 +52,8 @@ private:
     double bitStart = 0; // in cycles
     uint32_t frame = 0;  // the bits that are left of the byte
     int bits = 0;
+    bool receiving = false;
+    double sampleTime = 0, sampleStep = 0; // in cycles
+    int sampled = 0;
+    uint32_t value = 0;
 };

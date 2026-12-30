@@ -32,7 +32,8 @@ set(cores ${simavr_SOURCE_DIR}/simavr/cores)
 file(GLOB simavr_sources ${sim}/avr_*.c ${sim}/sim_*.c)
 list(REMOVE_ITEM simavr_sources
     ${sim}/sim_dwarf.c # debug information, needs libdwarf
-    ${sim}/avr_spi.c ${sim}/avr_timer.c ${sim}/avr_uart.c) # src/Uno*.cpp take their place
+    ${sim}/avr_spi.c ${sim}/avr_timer.c ${sim}/avr_twi.c
+    ${sim}/avr_uart.c) # src/Uno*.cpp take their place
 
 # What simavr's Makefile generates: the list of the chips that are compiled.
 file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/config/sim_core_config.h
@@ -51,7 +52,7 @@ avr_kind_t * avr_kind[] = { &mega328, NULL };
 ")
 
 add_library(simavr STATIC ${simavr_sources} ${cores}/sim_mega328.c ${cores}/sim_megax8.c
-    src/UnoParts.cpp src/UnoSpi.cpp src/UnoTimers.cpp src/UnoUart.cpp)
+    src/UnoParts.cpp src/UnoSpi.cpp src/UnoTimers.cpp src/UnoTwi.cpp src/UnoUart.cpp)
 set_target_properties(simavr PROPERTIES C_STANDARD 99)
 target_compile_features(simavr PUBLIC cxx_std_17)
 target_include_directories(simavr SYSTEM PUBLIC ${sim} ${CMAKE_CURRENT_BINARY_DIR}/config)
