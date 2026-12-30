@@ -12,6 +12,11 @@
 // What the parts of the chip that are written here, in place of simavr's, have
 // in common: UnoTimers, UnoUart,
 // UnoSpi and UnoTwi.
+//
+// A sleep mode and PRR stop a part by taking away its cycle timers, which
+// UnoClocks knows by their parameter: it has to be the avr_io_t of the part.
+// A timer registered with any other parameter goes on while the part is stopped,
+// which is only right for what must still be seen then, as the lines of the TWI.
 
 // They hear these through avr_ioctl(), and answer -1 so that all of them do.
 enum : uint32_t
