@@ -14,13 +14,15 @@
 
 #include <avr_twi.h>
 
+#include "Atmega328p.h"
 #include "UnoParts.h"
 
-// The bits of TWCR, of TWAR and of PRR
+using namespace m328p;
+
+// The bits of TWCR and of TWAR
 static constexpr uint8_t TWIE = 1 << 0, TWEN = 1 << 2, TWWC = 1 << 3, TWSTO = 1 << 4, TWSTA = 1 << 5,
                          TWEA = 1 << 6, TWINT = 1 << 7;
-static constexpr uint8_t TWGCE = 1 << 0, PRTWI = 1 << 7;
-static constexpr avr_io_addr_t PRR = 0x64;
+static constexpr uint8_t TWGCE = 1 << 0;
 static constexpr int SDA = 4, SCL = 5; // of port C
 
 namespace

@@ -6,9 +6,11 @@
 #include <cstdint>
 #include <cstring>
 
+#include "Atmega328p.h"
 #include "UnoClock.h"
 
-static constexpr uint16_t RAM_START = 0x100, RAM_END = 0x8FF;
+using namespace m328p;
+
 static constexpr uint8_t UNTOUCHED = 0xC5;
 
 void UnoMeasurements::fillRam()

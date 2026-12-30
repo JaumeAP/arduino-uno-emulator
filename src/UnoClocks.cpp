@@ -8,27 +8,28 @@
 #include <sim_cycle_timers.h>
 #include <sim_io.h>
 
+#include "Atmega328p.h"
 #include "UnoParts.h"
 
-static constexpr const char *KINDS[UnoClocks::PARTS] = {UART_KIND, SPI_KIND, TWI_KIND, "adc", "ac", "eeprom"};
+using namespace m328p;
 
-static constexpr avr_io_addr_t PRR = 0x64;
+static constexpr const char *KINDS[UnoClocks::PARTS] = {UART_KIND, SPI_KIND, TWI_KIND, "adc", "ac", "eeprom"};
 
 // What each bit of PRR stops: a part, or a timer, which looks at PRR itself.
 struct Power
 {
-    int bit;
+    uint8_t bit; // of PRR
     UnoClocks::Part part;
     std::vector<avr_io_addr_t> registers;
 };
 static const Power POWERS[] = {
-    {0, UnoClocks::ADC, {0x78, 0x79, 0x7A, 0x7C}},
-    {1, UnoClocks::UART, {0xC0, 0xC1, 0xC2, 0xC4, 0xC5, 0xC6}},
-    {2, UnoClocks::SPI, {0x4C, 0x4D, 0x4E}},
-    {7, UnoClocks::TWI, {0xB8, 0xB9, 0xBA, 0xBB, 0xBC, 0xBD}},
-    {5, UnoClocks::PARTS, {0x44, 0x45, 0x46, 0x47, 0x48, 0x6E}},
-    {3, UnoClocks::PARTS, {0x6F, 0x80, 0x81, 0x82, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89, 0x8A, 0x8B}},
-    {6, UnoClocks::PARTS, {0x70, 0xB0, 0xB1, 0xB2, 0xB3, 0xB4}},
+    {PRADC, UnoClocks::ADC, {0x78, 0x79, 0x7A, 0x7C}},
+    {PRUSART0, UnoClocks::UART, {0xC0, 0xC1, 0xC2, 0xC4, 0xC5, 0xC6}},
+    {PRSPI, UnoClocks::SPI, {0x4C, 0x4D, 0x4E}},
+    {PRTWI, UnoClocks::TWI, {0xB8, 0xB9, 0xBA, 0xBB, 0xBC, 0xBD}},
+    {PRTIM0, UnoClocks::PARTS, {0x44, 0x45, 0x46, 0x47, 0x48, 0x6E}},
+    {PRTIM1, UnoClocks::PARTS, {0x6F, 0x80, 0x81, 0x82, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89, 0x8A, 0x8B}},
+    {PRTIM2, UnoClocks::PARTS, {0x70, 0xB0, 0xB1, 0xB2, 0xB3, 0xB4}},
 };
 
 void UnoClocks::attach(avr_t *chip)
@@ -54,7 +55,7 @@ void UnoClocks::onPowerReduction(avr_irq_t *, uint32_t value, void *param)
     UnoClocks &clocks = *(UnoClocks *)param;
     for (const Power &power : POWERS)
     {
-        const bool off = (value >> power.bit) & 1;
+        const bool off = value & power.bit;
         for (avr_io_addr_t address : power.registers)
             if (off) clocks.close(address);
             else clocks.open(address);

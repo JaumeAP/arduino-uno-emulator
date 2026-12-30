@@ -8,9 +8,9 @@
 #include <avr_twi.h>
 #include <sim_io.h>
 
-// ATmega328P data space, and the bits of SPCR
-static constexpr avr_io_addr_t SPCR = 0x4C;
-static constexpr uint8_t MSTR = 1 << 4, SPE = 1 << 6;
+#include "Atmega328p.h"
+
+using namespace m328p;
 
 void UnoBuses::attach(avr_t *chip)
 {

@@ -6,11 +6,10 @@
 
 #include <sim_io.h>
 
+#include "Atmega328p.h"
 #include "UnoTimers.h"
 
-// ATmega328P data space
-static constexpr avr_io_addr_t SMCR = 0x53, WDTCSR = 0x60, ADCSRA = 0x7A;
-static constexpr uint8_t SE = 1 << 0, WDE = 1 << 3, ADIF = 1 << 4, ADSC = 1 << 6, ADEN = 1 << 7;
+using namespace m328p;
 
 enum SleepMode
 {

@@ -6,9 +6,9 @@
 #include <sim_interrupts.h>
 #include <sim_io.h>
 
-// ATmega328P data space
-static constexpr avr_io_addr_t ADCSRA = 0x7A, ADCSRB = 0x7B;
-static constexpr uint8_t ADATE = 1 << 5, ADEN = 1 << 7;
+#include "Atmega328p.h"
+
+using namespace m328p;
 
 // The flags, in the order of ADTS: each one starts a conversion when it goes up,
 // whether its interrupt is enabled or not.

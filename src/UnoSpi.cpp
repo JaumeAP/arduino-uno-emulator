@@ -8,10 +8,13 @@
 
 #include <avr_spi.h>
 
+#include "Atmega328p.h"
 #include "UnoParts.h"
 
+using namespace m328p;
+
 // The bits of SPCR and SPSR
-static constexpr uint8_t CPHA = 1 << 2, CPOL = 1 << 3, MSTR = 1 << 4, DORD = 1 << 5, SPE = 1 << 6;
+static constexpr uint8_t CPHA = 1 << 2, CPOL = 1 << 3, DORD = 1 << 5;
 static constexpr uint8_t SPI2X = 1 << 0, WCOL = 1 << 6, SPIF = 1 << 7;
 static constexpr int SS = 2, MOSI = 3, MISO = 4, SCK = 5; // of port B
 

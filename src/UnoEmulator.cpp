@@ -14,19 +14,17 @@
 #include <avr_adc.h>
 #include <avr_eeprom.h>
 
+#include "Atmega328p.h"
 #include "HexFile.h"
 #include "UnoParts.h"
 
-// ATmega328P data space
-static constexpr avr_io_addr_t SMCR_ADDRESS = 0x53, MCUSR_ADDRESS = 0x54, WDTCSR_ADDRESS = 0x60;
-static constexpr uint8_t SE = 1 << 0, WDE = 1 << 3;
+using namespace m328p;
 
 // What the fuses of the UNO choose: how long a reset lasts, the voltage below
 // which the chip stops, and the place of the bootloader.
 static constexpr double RESET_SECONDS = 0.065, BROWN_OUT_VOLTS = 2.7, BROWN_OUT_HYSTERESIS = 0.05;
 static constexpr uint8_t LOW_FUSE = 0xFF, HIGH_FUSE = 0xDE, EXTENDED_FUSE = 0xFD;
 static constexpr uint32_t BOOTLOADER_START = 0x7E00, FLASH_END = 0x8000;
-static constexpr uint16_t LAST_ADDRESS = 0x8FF; // of the data space
 // The RAM forgets, and the next start is a power-on.
 static constexpr double POWER_ON_VOLTS = 1.1;
 
@@ -120,7 +118,7 @@ bool UnoEmulator::runUntil(double end)
 bool UnoEmulator::runInstruction()
 {
     const avr_cycle_count_t before = avr->cycle;
-    const uint8_t causes = avr->data[MCUSR_ADDRESS];
+    const uint8_t causes = avr->data[MCUSR];
     int state = avr_run(avr);
     // simavr sets its clock back to zero in a restart.
     if (avr->cycle < before)
@@ -130,7 +128,7 @@ bool UnoEmulator::runInstruction()
     }
     // It takes a sleep with the interrupts off for the end, but SLEEP does
     // nothing unless SMCR allows it, and the watchdog can still reset the chip.
-    if (state == cpu_Done && (!(avr->data[SMCR_ADDRESS] & SE) || (avr->data[WDTCSR_ADDRESS] & WDE)))
+    if (state == cpu_Done && (!(avr->data[SMCR] & SE) || (avr->data[WDTCSR] & WDE)))
         state = avr->state = cpu_Sleeping;
     // simavr has already slept a while: that is for UnoSleep to do.
     if (state == cpu_Sleeping) avr->cycle = before + 1;
@@ -153,7 +151,7 @@ void UnoEmulator::started()
 void UnoEmulator::resetNow()
 {
     const avr_cycle_count_t cycle = avr->cycle;
-    const uint8_t causes = ramLost ? POWER_ON : avr->data[MCUSR_ADDRESS] | resetCauses;
+    const uint8_t causes = ramLost ? POWER_ON : avr->data[MCUSR] | resetCauses;
     resetCauses = 0;
     resetDue = false;
     if (ramLost) measurements.fillRam();
@@ -169,7 +167,7 @@ void UnoEmulator::afterReset(avr_cycle_count_t cycle, uint8_t causes)
     startsAt = (avr_cycle_count_t)std::ceil(clock.cycles(clock.seconds(cycle) + RESET_SECONDS));
     for (avr_cycle_timer_slot_t *slot = avr->cycle_timers.timer; slot; slot = slot->next)
         slot->when = slot->when - cycle + startsAt; // those of the reset count from there
-    avr->data[MCUSR_ADDRESS] = causes;
+    avr->data[MCUSR] = causes;
     atStart = false;
     clocks.restart();
     triggers.restart();
@@ -268,12 +266,12 @@ void UnoEmulator::hang()
 
 uint8_t UnoEmulator::read(uint16_t address) const
 {
-    if (address > LAST_ADDRESS) throw std::out_of_range("the data space ends at 0x8FF");
+    if (address > RAM_END) throw std::out_of_range("the data space ends at 0x8FF");
     return avr->data[address];
 }
 
 void UnoEmulator::write(uint16_t address, uint8_t value)
 {
-    if (address > LAST_ADDRESS) throw std::out_of_range("the data space ends at 0x8FF");
+    if (address > RAM_END) throw std::out_of_range("the data space ends at 0x8FF");
     avr_core_watch_write(avr, address, value);
 }

@@ -9,10 +9,13 @@
 #include <avr_ioport.h>
 #include <avr_timer.h>
 
+#include "Atmega328p.h"
 #include "UnoParts.h"
 
+using namespace m328p;
+
 // ATmega328P data space
-static constexpr avr_io_addr_t GTCCR = 0x43, ACSR = 0x50, PRR = 0x64, TCCR1C = 0x82, ASSR = 0xB6;
+static constexpr avr_io_addr_t GTCCR = 0x43, ACSR = 0x50, TCCR1C = 0x82, ASSR = 0xB6;
 static constexpr uint8_t PSRSYNC = 1 << 0, PSRASY = 1 << 1, TSM = 1 << 7; // of GTCCR
 static constexpr uint8_t ACIC = 1 << 2, AS2 = 1 << 5, ICES1 = 1 << 6;
 
@@ -297,7 +300,7 @@ void Timer::decode()
     onRisingEdge = clock & 1;
     divider = !clock ? 0 : external ? 1 : 1u << regs->cs_div[clock];
 
-    static constexpr uint8_t POWER_OFF[3] = {1 << 5, 1 << 3, 1 << 6}; // the bits of PRR
+    static constexpr uint8_t POWER_OFF[3] = {PRTIM0, PRTIM1, PRTIM2};
     const uint8_t held = number == 2 ? PSRASY : PSRSYNC;
     // Timer2 has no 32 kHz crystal on the UNO: its pins are those of the 16 MHz one.
     off = (data(PRR) & POWER_OFF[number]) || ((data(GTCCR) & TSM) && (data(GTCCR) & held)) ||
