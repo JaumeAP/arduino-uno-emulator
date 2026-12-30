@@ -1,0 +1,5 @@
+{
+  "name": "cursor-thermos",
+  "owner": { "name": "Cursor" },
+  "plugins": [{ "name": "thermos", "source": "./thermos", "description": "Thermo-nuclear branch review." }]
+}

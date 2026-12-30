@@ -1,0 +1,7 @@
+{
+  "name": "thermos",
+  "version": "1.0.0",
+  "description": "Thermo-nuclear branch review: correctness and security audit plus a harsh code-quality rubric.",
+  "author": { "name": "Cursor" },
+  "license": "MIT"
+}

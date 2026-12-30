@@ -1,12 +1,19 @@
 {
   "enabledPlugins": {
-    "architecture-skills@claude-architecture-skills": true
+    "architecture-skills@claude-architecture-skills": true,
+    "thermos@cursor-thermos": true
   },
   "extraKnownMarketplaces": {
     "claude-architecture-skills": {
       "source": {
         "source": "directory",
         "path": "./vendor/claude-architecture-skills"
+      }
+    },
+    "cursor-thermos": {
+      "source": {
+        "source": "directory",
+        "path": "./vendor/cursor-thermos"
       }
     }
   }
