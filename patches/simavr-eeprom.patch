@@ -1,5 +1,5 @@
 diff --git a/simavr/sim/avr_eeprom.c b/simavr/sim/avr_eeprom.c
-index 49c7b16..3392d7f 100644
+index 49c7b16..234d9a7 100644
 --- a/simavr/sim/avr_eeprom.c
 +++ b/simavr/sim/avr_eeprom.c
 @@ -43,6 +43,7 @@ static avr_cycle_count_t
@@ -35,7 +35,7 @@ index 49c7b16..3392d7f 100644
  	uint16_t ee_addr;
  	if (p->r_eearh)
  		ee_addr = avr->data[p->r_eearl] | (avr->data[p->r_eearh] << 8);
-@@ -79,19 +91,29 @@ avr_eeprom_write(
+@@ -79,19 +91,31 @@ avr_eeprom_write(
  	}
  	if (eempe && avr_regbit_get(avr, p->eepe)) {	// write operation
  		//	printf("eeprom write %04x <- %02x\n", addr, avr->data[p->r_eedr]);
@@ -53,11 +53,13 @@ index 49c7b16..3392d7f 100644
  		avr_regbit_clear(avr, p->eempe);
  
 -		avr_cycle_timer_register_usec(avr, 3400, avr_eei_raise, p); // 3.4ms here
++		avr->cycle += 2; // the CPU is halted
 +		avr_cycle_timer_register_usec(avr, mode == 0x10 || mode == 0x20 ? 1800 : 3400,
 +				avr_eei_raise, p);
  	}
  	if (avr_regbit_get(avr, p->eere)) {	// read operation
  		avr->data[p->r_eedr] = p->eeprom[ee_addr];
++		avr->cycle += 4; // the CPU is halted
  		//	printf("eeprom read %04x : %02x\n", addr, p->eeprom[addr]);
  	}
  

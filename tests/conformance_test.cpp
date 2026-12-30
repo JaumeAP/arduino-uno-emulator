@@ -140,6 +140,14 @@ static const Expected EXPECTED[] = {
     {"adc_left_adjusted", 52, 60},
     {"adc_flag", 1, 1},
     {"adc_flag_cleared", 0, 0},
+    {"forced_compare_1_pin", 1, 1},
+    {"forced_compare_1_count", 100, 100},
+    {"eeprom_read_halt", 6, 6},
+    {"eeprom_write_halt", 6, 6},
+    {"watchdog_interrupt_clears_wdie", 0x08, 0x08},
+    {"adlar_at_once", 1, 1},
+    {"uart_complete", 1, 1},
+    {"uart_complete_cleared", 0, 0},
     {"on_pin_repeated_calls", 0, 0},
     // PWM of analogWrite(pin, 64): the rate, and the share of the time high as
     // onPin() tells it and as pin() reads it.

@@ -704,6 +704,82 @@ static void rules()
     report(F("adc_flag_cleared"), cleared);
 }
 
+static void moreRules()
+{
+    cli();
+    // A forced compare of Timer1 moves the pin, and in CTC does not clear it.
+    DDRB |= _BV(1);
+    PORTB &= ~_BV(1);
+    TCCR1B = 0;
+    TCCR1A = _BV(COM1A0);
+    TCCR1B = _BV(WGM12);
+    TCNT1 = 100;
+    TCCR1C = _BV(FOC1A);
+    delayMicroseconds(1);
+    const uint8_t forced = (PINB >> 1) & 1;
+    const uint16_t kept = TCNT1;
+    TCCR1A = 0;
+    TCCR1B = 0;
+    DDRB &= ~_BV(1);
+
+    // The CPU is halted while the EEPROM is read, and while a write starts.
+    eeprom_busy_wait();
+    TCCR1B = _BV(CS10);
+    uint16_t a = TCNT1, b = TCNT1;
+    const uint16_t nothing = b - a;
+    EEAR = 0;
+    a = TCNT1;
+    EECR |= _BV(EERE);
+    b = TCNT1;
+    const uint16_t reading = b - a - nothing;
+    EEAR = 103;
+    EEDR = 1;
+    a = TCNT1;
+    EECR |= _BV(EEMPE); // the write has to start within four cycles of this
+    EECR |= _BV(EEPE);
+    b = TCNT1;
+    const uint16_t writing = b - a - nothing;
+    TCCR1B = 0;
+    eeprom_busy_wait();
+
+    // In interrupt and reset mode, the first time-out clears WDIE.
+    wdt_reset();
+    WDTCSR = _BV(WDCE) | _BV(WDE);
+    WDTCSR = _BV(WDIE) | _BV(WDE); // 16 ms
+    watchdogs = 0;
+    sei();
+    while (!watchdogs) {}
+    cli();
+    const uint8_t after = WDTCSR & (_BV(WDIE) | _BV(WDE));
+    wdt_reset();
+    wdt_disable();
+    sei();
+
+    // ADLAR changes what is read of the last result, at once.
+    ADMUX = _BV(REFS0) | 0x0E;
+    delay(2);
+    ADCSRA |= _BV(ADSC);
+    loop_until_bit_is_clear(ADCSRA, ADSC);
+    const uint16_t right = ADC;
+    ADMUX |= _BV(ADLAR);
+    const uint16_t moved = ADC;
+    ADMUX = _BV(REFS0);
+
+    Serial.flush();
+    const uint8_t done = (UCSR0A >> TXC0) & 1;
+    UCSR0A |= _BV(TXC0);
+    const uint8_t cleared = (UCSR0A >> TXC0) & 1;
+
+    report(F("forced_compare_1_pin"), forced);
+    report(F("forced_compare_1_count"), kept);
+    report(F("eeprom_read_halt"), reading);
+    report(F("eeprom_write_halt"), writing);
+    report(F("watchdog_interrupt_clears_wdie"), after);
+    report(F("adlar_at_once"), moved == (uint16_t)(right << 6));
+    report(F("uart_complete"), done);
+    report(F("uart_complete_cleared"), cleared);
+}
+
 void setup()
 {
     Serial.begin(115200);
@@ -784,6 +860,7 @@ void setup()
     uartModes();
     chip();
     rules();
+    moreRules();
     TCCR1A = _BV(WGM10);
     TCCR1B = _BV(CS11) | _BV(CS10);
     TCNT1 = 0;
