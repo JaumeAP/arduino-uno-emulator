@@ -53,6 +53,8 @@ static const Expected EXPECTED[] = {
     {"input_capture_flag", 1, 1, false},
     {"millis_with_timer0_off", 0, 1, false},
     {"power_down_woken_by_watchdog", 1, 1, false},
+    {"power_save_woken_by_timer2", 1, 1, false},
+    {"extended_standby_woken_by_timer2", 1, 1, false},
     {"sleep_without_enable_us", 0, 20, false},
     // Times are from the write on, and include the loop that waits.
     {"spi_f2_cycles", 16, 28, false},
@@ -85,7 +87,10 @@ static const Expected EXPECTED[] = {
     {"twi_error", 0, 0, false},
     {"twi_read_us", 290, 340, false},
     {"twi_device", 1121, 1121, false},
-    {"twi_device_stops", 2, 2, false},
+    {"twi_device_stops", 3, 3, false},
+    {"twi_slow_start", 0x08, 0x08, false},
+    {"twi_slow_address", 0x18, 0x18, false},
+    {"twi_slow_data", 0x28, 0x28, false},
     {"spi_device", 0x42, 0x42, false},
     // The test is the other master of the bus.
     {"twi_slave_1", 0x60, 0x60, false},

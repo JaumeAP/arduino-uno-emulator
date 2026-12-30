@@ -26,6 +26,8 @@ void readResetCause()
 
 ISR(PCINT0_vect) { pinChanges++; }
 ISR(WDT_vect) { watchdogs++; }
+static volatile uint8_t timer2Overflows = 0;
+ISR(TIMER2_OVF_vect) { timer2Overflows++; }
 ISR(ADC_vect) { conversions++; }
 ISR(INT0_vect) { edges++; }
 ISR(EE_READY_vect)
@@ -337,6 +339,22 @@ static void latency()
     report("twi_read_us", micros() - t);
     const int first = Wire.read(), second = Wire.read();
     report("twi_device", got == 2 ? first * 100 + second : -1);
+
+    // A master that takes its time after the START: SCL waits for it.
+    const auto step = [](uint8_t control) {
+        TWCR = control | _BV(TWINT) | _BV(TWEN);
+        const unsigned long start = millis();
+        while (!(TWCR & _BV(TWINT)) && millis() - start < 5) {}
+        delayMicroseconds(20);
+        return TWCR & _BV(TWINT) ? TWSR & 0xF8 : -1;
+    };
+    report("twi_slow_start", step(_BV(TWSTA)));
+    TWDR = 0x42 << 1;
+    report("twi_slow_address", step(0));
+    TWDR = 7;
+    report("twi_slow_data", step(0));
+    TWCR = _BV(TWINT) | _BV(TWEN) | _BV(TWSTO);
+    delay(1);
     Wire.end();
 
     // A device on the SPI bus answers each byte with the next number.
@@ -375,6 +393,8 @@ static void twiSlave()
         statuses[count++] = status;
         if (status == 0x80 || status == 0x90) got += TWDR;
         if (status == 0xA8) TWDR = 0x5A;
+        // A slow routine: the master has to wait for TWINT to be cleared.
+        if (status == 0xA0) delayMicroseconds(200);
         TWCR = _BV(TWINT) | _BV(TWEA) | _BV(TWEN);
     }
     delay(2);
@@ -576,6 +596,34 @@ void setup()
     wdt_disable();
     report("power_down_woken_by_watchdog", woke);
     report("sleep_without_enable_us", notAsleep);
+
+    // Timer2 goes on in power-save and in extended standby, and wakes the chip.
+    // The watchdog is there if it does not.
+    cli();
+    TCCR2A = 0;
+    TCCR2B = _BV(CS22) | _BV(CS21) | _BV(CS20);
+    wdt_reset();
+    WDTCSR = _BV(WDCE) | _BV(WDE);
+    WDTCSR = _BV(WDIE) | _BV(WDP2) | _BV(WDP1);
+    sei();
+    const uint8_t modes[] = {SLEEP_MODE_PWR_SAVE, SLEEP_MODE_EXT_STANDBY};
+    uint8_t woken[2];
+    for (uint8_t i = 0; i < 2; i++)
+    {
+        TCNT2 = 0;
+        TIFR2 = _BV(TOV2);
+        timer2Overflows = 0;
+        TIMSK2 = _BV(TOIE2);
+        set_sleep_mode(modes[i]);
+        sleep_mode();
+        woken[i] = timer2Overflows;
+        TIMSK2 = 0;
+    }
+    wdt_disable();
+    TCCR2B = 0;
+    set_sleep_mode(SLEEP_MODE_IDLE);
+    report("power_save_woken_by_timer2", woken[0]);
+    report("extended_standby_woken_by_timer2", woken[1]);
 
     mark("WDT");
     wdt_enable(WDTO_250MS);

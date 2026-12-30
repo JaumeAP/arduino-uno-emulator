@@ -102,7 +102,7 @@ bool UnoEmulator::runUntil(double end)
 
         // The watchdog resets the chip by taking the place of avr->run.
         const avr_run_t run = avr->run;
-        if (avr->state == cpu_Sleeping)
+        if (avr->state == cpu_Sleeping || sleep.sleeping())
         {
             const bool canWake = sleep.pass(last);
             if (!canWake)
@@ -168,7 +168,8 @@ void UnoEmulator::afterReset(avr_cycle_count_t cycle, uint8_t causes)
 {
     avr->cycle = cycle;
     startsAt = (avr_cycle_count_t)std::ceil(clock.cycles(clock.seconds(cycle) + RESET_SECONDS));
-    for (avr_cycle_timer_slot_t *slot = avr->cycle_timers.timer; slot; slot = slot->next) slot->when += startsAt;
+    for (avr_cycle_timer_slot_t *slot = avr->cycle_timers.timer; slot; slot = slot->next)
+        slot->when = slot->when - cycle + startsAt; // those of the reset count from there
     avr->data[MCUSR_ADDRESS] = causes;
     atStart = false;
     clocks.restart();

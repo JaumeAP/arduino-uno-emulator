@@ -354,6 +354,46 @@ int main(int argc, char **argv)
         check(fromLate == "ready\r\n1\r\n", "without a rate it waits", fromLate);
     }
 
+    // A pin that moves between two runs wakes the chip from power-down too.
+    {
+        UnoEmulator fresh(argv[1]);
+        std::string text;
+        fresh.onSerial([&](uint8_t byte) { text += (char)byte; });
+        fresh.runUntil(0.1);
+        text.clear();
+        fresh.sendSerial("d");
+        fresh.runUntil(0.2);
+        fresh.setPin(0, false);
+        fresh.runUntil(0.21);
+        fresh.setPin(0, true);
+        fresh.runUntil(1.2);
+        check(text == "awake\r\n", "a pin that moves between two runs wakes a chip asleep", text);
+    }
+
+    // A program that leaves the watchdog on after a restart by it: the WDT of
+    // 16 ms keeps restarting the board, each time after the 65 ms of the reset.
+    {
+        std::ofstream("wdt.hex") << ":1800000004B703FDFFCFF894A89508E10093600008E000936000FFCF11\n:00000001FF\n";
+        UnoEmulator looping("wdt.hex");
+        looping.runUntil(0.8);
+        check(looping.restarts() >= 8, "the watchdog restarts the board again and again",
+              std::to_string(looping.restarts()));
+        std::remove("wdt.hex");
+    }
+
+    // An event that changes the clock is still called once a period.
+    {
+        UnoEmulator fresh(argv[1]);
+        int calls = 0;
+        fresh.at(0.1, [&](double now) {
+            calls++;
+            if (calls == 1) fresh.setClockError(0);
+            return now + 0.01 < 1.1 ? now + 0.01 : -1;
+        });
+        fresh.runUntil(1.2);
+        check(abs(calls - 101) <= 1, "an event that sets the clock is called once per period", std::to_string(calls));
+    }
+
     bootloader(argv[1], argv[2]);
     serialPins(argv[1]);
 

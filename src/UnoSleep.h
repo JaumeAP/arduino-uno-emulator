@@ -16,6 +16,8 @@ public:
     UnoSleep &operator=(const UnoSleep &) = delete;
 
     void attach(avr_t *chip) { avr = chip; }
+    // A wake-up is on its way, or yet to come.
+    bool sleeping() const { return asleep; }
     // simavr has reset the chip.
     void restart();
 

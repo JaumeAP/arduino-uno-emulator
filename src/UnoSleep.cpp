@@ -51,7 +51,8 @@ bool UnoSleep::pass(avr_cycle_count_t limit)
         fallAsleep();
     }
 
-    passTime(avr, waking ? std::min(limit, awakeAt) : limit);
+    // Already woken from outside, between two runs: no time goes by first.
+    if (waking || avr->state != cpu_Running) passTime(avr, waking ? std::min(limit, awakeAt) : limit);
     if (avr->state == cpu_Running && !waking)
     {
         const bool noCrystal = mode == POWER_DOWN || mode == POWER_SAVE;
@@ -72,7 +73,8 @@ void UnoSleep::fallAsleep()
     if (mode == IDLE) return;
 
     stopped = true;
-    stopTimers(avr);
+    // Timer2 goes on, to wake the chip, in power-save and extended standby.
+    stopTimers(avr, mode == POWER_SAVE || mode == EXTENDED_STANDBY);
     const bool adcRuns = mode == ADC_NOISE_REDUCTION;
     for (UnoClocks::Part part : {UnoClocks::UART, UnoClocks::SPI, UnoClocks::TWI, UnoClocks::COMPARATOR})
         clocks.stopAsleep(part);

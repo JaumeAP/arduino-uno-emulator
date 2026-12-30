@@ -356,6 +356,8 @@ void Twi::fall()
 {
     // Another master has a shorter clock: this one follows it.
     avr_cycle_timer_cancel(avr(), onHighEnd, this);
+    // The STOP or the START that ended it as a slave is still to be seen to.
+    if (!master && flag() && (reg(regs->r_twsr) & 0xF8) == STOPPED_AS_SLAVE) pullScl(true);
     if (bits == 9)
     {
         byteDone();
@@ -365,7 +367,8 @@ void Twi::fall()
         eighthBit();
     else
         putBit();
-    if (master) avr_cycle_timer_register(avr(), half(), onLowEnd, this);
+    // After a START, SCL stays low until TWINT is cleared.
+    if (master && !flag()) avr_cycle_timer_register(avr(), half(), onLowEnd, this);
 }
 
 // The next bit of who is sending.
