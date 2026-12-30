@@ -3,7 +3,8 @@
 //
 // Measurements that conformance_test.cpp compares with a real UNO, printed as
 // "name value". It also runs on a board; the PWM lines and the watchdog period
-// are measured from outside.
+// are measured from outside, and pins 2, 4, 8, 10, 11, 12 and 13 are wired to
+// what the test says at each mark.
 #include <Arduino.h>
 #include <EEPROM.h>
 #include <Wire.h>
@@ -12,7 +13,8 @@
 #include <avr/wdt.h>
 
 static uint8_t resetCause __attribute__((section(".noinit")));
-static volatile uint8_t pinChanges, watchdogs;
+static volatile uint8_t pinChanges, watchdogs, conversions, edges, ready;
+static volatile uint16_t entered;
 
 void readResetCause() __attribute__((naked, used, section(".init3")));
 void readResetCause()
@@ -24,6 +26,21 @@ void readResetCause()
 
 ISR(PCINT0_vect) { pinChanges++; }
 ISR(WDT_vect) { watchdogs++; }
+ISR(ADC_vect) { conversions++; }
+ISR(INT0_vect) { edges++; }
+ISR(EE_READY_vect)
+{
+    if (++ready == 3) EECR &= ~_BV(EERIE);
+}
+
+// Reads the counter before anything else.
+ISR(TIMER1_COMPB_vect, ISR_NAKED)
+{
+    __asm__ __volatile__("push r24\n"
+                         "lds r24, %0\nsts %1, r24\n"
+                         "lds r24, %0+1\nsts %1+1, r24\n"
+                         "pop r24\nreti\n" :: "n"(_SFR_MEM_ADDR(TCNT1)), "i"(&entered));
+}
 
 static void report(const char *name, long value)
 {
@@ -122,6 +139,217 @@ static void timers()
     report("timer2_phase_correct_half_us", period);
 }
 
+// From the write to the end of the byte, by polling.
+static uint16_t spiCycles(uint8_t control, uint8_t status, uint8_t data)
+{
+    SPCR = control;
+    SPSR = status;
+    cli();
+    TCNT1 = 0;
+    SPDR = data;
+    while (!(SPSR & _BV(SPIF))) {}
+    const uint16_t cycles = TCNT1;
+    sei();
+    return cycles;
+}
+
+static void spi()
+{
+    TCCR1A = 0;
+    TCCR1B = 1;
+    TIMSK1 = 0;
+    pinMode(10, OUTPUT);
+    digitalWrite(10, HIGH);
+    pinMode(11, OUTPUT);
+    pinMode(13, OUTPUT);
+    const uint8_t MASTER = _BV(SPE) | _BV(MSTR);
+    report("spi_f2_cycles", spiCycles(MASTER, _BV(SPI2X), 0x55));
+    report("spi_f16_cycles", spiCycles(MASTER | _BV(SPR0), 0, 0x55));
+    report("spi_f128_cycles", spiCycles(MASTER | _BV(SPR1) | _BV(SPR0), 0, 0x55));
+
+    uint8_t right = 0;
+    mark("LOOP"); // 11 to 12
+    for (uint8_t mode = 0; mode < 8; mode++)
+    {
+        spiCycles(MASTER | _BV(SPR0) | mode << CPHA, 0, 0x35 + mode);
+        right += SPDR == 0x35 + mode;
+    }
+    report("spi_loop_all_modes", right);
+
+    SPCR = MASTER | _BV(SPR1);
+    SPDR = 1;
+    SPDR = 2;
+    delayMicroseconds(100);
+    report("spi_collision", (SPSR >> WCOL) & 1);
+    report("spi_first_byte_stays", SPDR);
+
+    // Without its clock it stays where it was, and its registers are closed.
+    SPDR = 0x77;
+    PRR = _BV(PRSPI);
+    delayMicroseconds(200);
+    SPCR = 0;
+    PRR = 0;
+    report("spi_stopped_by_prr", (SPSR >> SPIF) & 1);
+    report("spi_register_closed", SPCR == (MASTER | _BV(SPR1)));
+    delayMicroseconds(100);
+    report("spi_goes_on", (SPSR >> SPIF) & 1);
+    report("spi_goes_on_data", SPDR);
+
+    // Another master takes the bus.
+    SPCR = MASTER;
+    pinMode(10, INPUT);
+    mark("SELECT");
+    delay(5);
+    report("spi_loses_the_bus", (SPSR & _BV(SPIF)) && !(SPCR & _BV(MSTR)));
+    SPDR;
+
+    pinMode(13, INPUT);
+    pinMode(11, INPUT);
+    pinMode(12, OUTPUT);
+    SPCR = _BV(SPE);
+    SPDR = 0xA6;
+    mark("SLAVE");
+    delay(5);
+    report("spi_slave_receives", SPSR & _BV(SPIF) ? SPDR : -1);
+    SPCR = 0;
+    pinMode(12, INPUT);
+}
+
+static void triggers()
+{
+    // Timer0 overflows 976.6 times in a second.
+    ADMUX = _BV(REFS0);
+    ADCSRB = _BV(ADTS2);
+    ADCSRA = _BV(ADEN) | _BV(ADATE) | _BV(ADIE) | 7;
+    delay(5);
+    conversions = 0;
+    delay(200);
+    report("adc_by_timer0_in_200ms", conversions);
+
+    // From the match of Timer1 to the result: 13.5 clocks of 128 cycles.
+    ADCSRA = _BV(ADEN) | _BV(ADATE) | 7;
+    ADCSRB = 0;
+    TCCR1B = 0;
+    TCCR1A = 0;
+    TCNT1 = 0;
+    OCR1B = 1000;
+    TIFR1 = 0xFF;
+    ADCSRB = _BV(ADTS2) | _BV(ADTS0);
+    while (ADCSRA & _BV(ADSC)) {}
+    ADCSRA |= _BV(ADIF);
+    cli();
+    TCCR1B = 1;
+    while (!(ADCSRA & _BV(ADIF))) {}
+    const uint16_t took = TCNT1 - 1000;
+    sei();
+    report("adc_by_timer1_cycles", took);
+
+    // An edge on pin 2, with its interrupt off.
+    EICRA = _BV(ISC01);
+    EIFR = _BV(INTF0);
+    ADCSRB = _BV(ADTS1);
+    ADCSRA |= _BV(ADIE);
+    conversions = 0;
+    mark("PIN2");
+    delay(10);
+    report("adc_by_pin_2", conversions);
+    EIFR = _BV(INTF0);
+
+    // An interrupt enabled with its flag already up comes at once.
+    mark("PIN2");
+    delay(10);
+    EIMSK = _BV(INT0);
+    __asm__ __volatile__("nop\nnop");
+    EIMSK = 0;
+    report("late_enable_interrupts", edges);
+    edges = 0;
+
+    // Without its clock a conversion waits.
+    ADCSRA = _BV(ADEN) | 7;
+    ADCSRA |= _BV(ADSC);
+    PRR = _BV(PRADC);
+    delayMicroseconds(500);
+    PRR = 0;
+    report("adc_stopped_by_prr", (ADCSRA >> ADSC) & 1);
+    delayMicroseconds(250);
+    report("adc_goes_on", (ADCSRA >> ADIF) & 1);
+    ADCSRB = 0;
+}
+
+static void latency()
+{
+    TCCR1B = 0;
+    TCCR1A = 0;
+    TCNT1 = 0;
+    OCR1B = 100;
+    TIFR1 = 0xFF;
+    TIMSK1 = _BV(OCIE1B);
+    TIMSK0 = 0;
+    TCCR1B = 1;
+    __asm__ __volatile__(".rept 200\nnop\n.endr");
+    TIMSK0 = _BV(TOIE0);
+    TIMSK1 = 0;
+    report("interrupt_response", entered - 100);
+
+    // The one of the EEPROM lasts for as long as there is nothing to write.
+    ready = 0;
+    EECR |= _BV(EERIE);
+    delayMicroseconds(50);
+    report("eeprom_ready_interrupts", ready);
+
+    // Phase correct, with the top moved below the counter: no match, so it goes
+    // on up.
+    TCCR1B = 0;
+    TCCR1A = _BV(WGM11);
+    ICR1 = 5000;
+    TCNT1 = 4000;
+    TCCR1B = _BV(WGM13) | 1;
+    ICR1 = 1000;
+    delayMicroseconds(200);
+    report("top_below_the_counter", TCNT1 > 6000);
+
+    pinMode(4, INPUT);
+    mark("PULSE");
+    delay(2);
+    // The longest of ten: the interrupt of Timer0 shortens some.
+    unsigned long pulse = 0;
+    for (uint8_t i = 0; i < 10; i++) pulse = max(pulse, pulseIn(4, HIGH, 20000));
+    report("pulse_in_us", pulse);
+    mark("PULSEEND");
+
+    // 11 bits of 10 us: start, the address, its answer and stop.
+    Wire.begin();
+    unsigned long t = micros();
+    Wire.beginTransmission(0x50);
+    Wire.endTransmission();
+    report("twi_address_us", micros() - t);
+
+    // A device at 0x42 gives back what is written to it, plus 1.
+    Wire.beginTransmission(0x42);
+    Wire.write(10);
+    Wire.write(20);
+    t = micros();
+    const uint8_t error = Wire.endTransmission();
+    report("twi_two_bytes_us", micros() - t);
+    report("twi_error", error);
+    t = micros();
+    const uint8_t got = Wire.requestFrom(0x42, 2);
+    report("twi_read_us", micros() - t);
+    const int first = Wire.read(), second = Wire.read();
+    report("twi_device", got == 2 ? first * 100 + second : -1);
+    Wire.end();
+
+    // An edge on pin 2 wakes it from a power-down.
+    EICRA = _BV(ISC01);
+    EIFR = _BV(INTF0);
+    EIMSK = _BV(INT0);
+    mark("WAKE");
+    set_sleep_mode(SLEEP_MODE_PWR_DOWN);
+    sleep_mode();
+    report("woken_by_edge", edges);
+    EIMSK = 0;
+}
+
 void setup()
 {
     Serial.begin(115200);
@@ -194,6 +422,13 @@ void setup()
     TCCR1A = _BV(WGM10); // Timer1 as the core leaves it
     TCCR1B = _BV(CS11) | _BV(CS10);
     TCNT1 = 0;                // or it would have to come down from far above its top
+
+    spi();
+    triggers();
+    latency();
+    TCCR1A = _BV(WGM10);
+    TCCR1B = _BV(CS11) | _BV(CS10);
+    TCNT1 = 0;
 
     const uint8_t pwm[] = {3, 5, 6, 9, 10, 11};
     for (uint8_t pin : pwm) analogWrite(pin, 64);

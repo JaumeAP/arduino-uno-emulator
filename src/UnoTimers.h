@@ -12,6 +12,3 @@
 // it go on from the same place.
 void stopTimers(avr_t *avr);
 void resumeTimers(avr_t *avr);
-
-// avr_terminate(), and the timers, which are not simavr's.
-void endChip(avr_t *avr);

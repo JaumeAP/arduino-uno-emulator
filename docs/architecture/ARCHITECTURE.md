@@ -23,25 +23,33 @@ flowchart TD
     run[run-uno: src/run-uno.cpp] -->|calls| lib[UnoEmulator]
     t[uno_test: tests/uno_test.cpp] -->|calls| lib
     lib -->|checks the file| hex[HexFile]
-    lib -->|delegates| parts[UnoPins, UnoSerial, UnoEvents, UnoSleep, UnoMeasurements]
+    lib -->|delegates| parts[UnoPins, UnoSerial, UnoEvents, UnoSleep, UnoClocks, UnoAdcTriggers, UnoInterrupts, UnoMeasurements]
     lib -->|runs| sim[simavr static library, patched]
-    sim -->|avr_timer_init| timers[UnoTimers]
-    parts -->|stop and resume, UnoSleep only| timers
+    sim -->|avr_timer_init, avr_uart_init, avr_spi_init| own[UnoTimers, UnoUart, UnoSpi]
+    parts -->|stop and resume| own
     parts -->|IRQs, timers, registers| sim
     sketch[tests/sketch] -->|firmware.hex| t
 ```
 
-- **UnoTimers** (`src/UnoTimers.cpp`) is the model of the three timers. It takes the
-  place of simavr's `avr_timer.c`, and is compiled into the simavr library, which calls it.
-- **patches/** corrects simavr's ADC, UART, EEPROM, ports and flash reads.
+- **UnoTimers**, **UnoUart** and **UnoSpi** (`src/`) are the models of the timers, the
+  serial port and the SPI. They take the place of simavr's `avr_timer.c`, `avr_uart.c` and
+  `avr_spi.c`, and are compiled into the simavr library, which calls them. The last two
+  work bit by bit on the pins. `UnoParts` is what they share.
+- **patches/** corrects simavr's ADC, comparator, EEPROM, external interrupts, flash
+  reads, interrupt response, ports and TWI.
   `cmake/PatchSimavr.cmake` applies them when CMake fetches simavr.
 - **uno_emulator** is the library. `UnoEmulator` (`src/UnoEmulator.h`) is its
   interface: it loads the program, runs it, handles restarts and faults, and
-  delegates to the parts below, which do not use each other.
+  delegates to the parts below. They do not use each other, except where it says so.
   - `UnoPins`: Arduino pin numbers to port registers, levels, voltages.
-  - `UnoSleep`: what each sleep mode stops, and waking up.
+  - `UnoSleep`: what each sleep mode stops, by way of `UnoClocks`, and waking up.
+  - `UnoClocks`: stops and resumes parts of the chip, for a sleep mode or for `PRR`.
+  - `UnoAdcTriggers`: starts conversions from timers, comparator and pin 2, if
+    `UnoClocks` says that the ADC runs.
+  - `UnoInterrupts`: interrupts enabled with their flag already up, and those that repeat.
   - `UnoClock`: cycles to seconds and back, with the error of the clock.
-  - `UnoSerial`: the UART both ways.
+  - `UnoSerial`: the USB chip at the other end of the serial port. It puts what is sent
+    on pin 0 through `UnoPins`, bit by bit.
   - `UnoEvents`: calls at a given time.
   - `UnoMeasurements`: untouched RAM and time with interrupts off.
   - `HexFile`: reads Intel HEX, and refuses a file that is not whole.
@@ -64,7 +72,7 @@ and is replaced by the constructor.
 ### Running
 
 1. The constructor checks the file, loads it with `sim_setup_firmware`, fills
-   RAM with a marker (`0xC5`, used by `untouchedRam`) and hooks the UART.
+   RAM with a marker (`0xC5`, used by `untouchedRam`) and attaches the parts.
 2. `runUntil` calls `avr_run` one instruction at a time. While the chip sleeps
    (`UnoSleep::pass`) or is held in reset, it goes from one scheduled action to the next.
 3. It returns false when the program crashes or sleeps with interrupts off.

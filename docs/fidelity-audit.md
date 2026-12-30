@@ -12,11 +12,19 @@ compared with a physical board: "real" below means the datasheet.
 | 2 | `pin()` while PWM is on | stayed low | the same, and `patches/simavr-ioport.patch` |
 | 3 | `onPin` once per change | twice per change under PWM | `src/UnoPins.cpp`, `patches/simavr-ioport.patch` |
 | 4 | ADC conversion, 13 ADC clocks | 2 clocks | `patches/simavr-adc.patch` |
-| 5 | UART 8N1, 10 bits per byte | 11 bits | `patches/simavr-uart.patch` |
+| 5 | UART 8N1, 10 bits per byte | 11 bits | `src/UnoUart.cpp` |
 | 6 | EEPROM write, 3.4 ms busy | instant | `patches/simavr-eeprom.patch` |
 | 7 | Sleep modes stop what the datasheet says, and wake after 16384 cycles | all like idle | `src/UnoSleep.cpp` |
 | 8 | `PRR` stops the timers | they went on | `src/UnoTimers.cpp` |
 | 9 | Temperature sensor | 0 | `setTemperature()` |
+| 10 | `PRR` stops the ADC, UART, SPI and TWI too, and closes the registers of what it stops | they went on | `src/UnoClocks.cpp` |
+| 11 | ADC started by a timer, the comparator or pin 2, 13.5 ADC clocks | only free running | `src/UnoAdcTriggers.cpp`, `patches/simavr-adc.patch` |
+| 12 | Pins 0 and 1 follow the serial port, and pin 0 can wake the chip | they did not move | `src/UnoUart.cpp`, `src/UnoSerial.cpp` |
+| 13 | UART framing, parity and overrun errors | input never lost, no errors | `src/UnoUart.cpp` |
+| 14 | SPI on pins 10 to 13, collisions, slave, losing the bus | whole bytes, no pins | `src/UnoSpi.cpp` |
+| 15 | TWI start and address take 1 and 9 bits, and stop 1 | instant | `patches/simavr-twi.patch` |
+| 16 | Interrupt response of 4 cycles, 8 from sleep | 0 | `patches/simavr-interrupts.patch`, `src/UnoSleep.cpp` |
+| 17 | A top set below a phase correct counter: it goes on up | it turned round at once | `src/UnoTimers.cpp` |
 
 Found while fixing them, and fixed too:
 
@@ -26,6 +34,9 @@ Found while fixing them, and fixed too:
 - `SLEEP` slept with `SE` clear.
 - `lpm` past the end of the flash read outside simavr's memory; it wraps.
 - A restart takes 65 ms, as the fuses of the UNO say.
+- Writing a 1 to a flag of `EIFR` set it, and `ACO` could be written.
+- An interrupt enabled with its flag already up did not come, and those of the
+  UART, the TWI and the EEPROM came once, not for as long as their cause lasts.
 
 ## The board
 
@@ -51,22 +62,27 @@ Cycle counts of `nop`, `rcall`/`ret`, `mul`, `lds`/`sts`, `push`/`pop`, `lpm`;
 toggle by `PINx`; watchdog period and `MCUSR` after it; EEPROM kept across a
 watchdog restart; pin-change interrupt; input capture; TWI with no device.
 
+## Where the datasheet is not enough
+
+- It says that only a low level on pins 2 and 3 wakes the chip from the deep
+  modes. Here an edge does too: a [forum post](https://forum.arduino.cc/t/which-external-interrupt-to-wake-328p/175621?page=2)
+  quotes an Atmel engineer who calls that note a mistake, and a user who measured it.
+  That is second hand; not tried here on a board.
+- It does not say what a phase correct counter above its top does. Here it goes
+  up to the end, and then from 0, as nothing matches on the way.
+- `DOR` goes with the byte that follows the lost ones, as the datasheet puts it.
+  Which byte is lost is a deduction: the one in the shift register.
+- When the first bit starts after a write to `UDR0` or `SPDR` is not said: here at once.
+
 ## Still different
 
-- `PRR` stops only the timers, not the ADC, UART, SPI and TWI.
-- The ADC cannot be started by a timer, the comparator or an interrupt, only by
-  the program, free running or the ADC sleep mode.
-- The level of pin 1 does not follow the serial output, nor pin 0 the input. So a
-  pin-change interrupt on pin 0 does not wake the chip.
-- An edge on pins 2 and 3 wakes the chip from every sleep mode; the datasheet
-  promises it only for a low level.
-- A compare or top value set below a phase correct counter turns it round at
-  once.
-
-## Not checked
-
-SPI timing at high rates, TWI timing and slaves, interrupt latency, `pulseIn`,
-UART receive errors and overrun.
+- Pins 18 and 19 (A4 and A5) do not move with the TWI, which works by whole
+  bytes: a device is reached through `chip()`. General calls and arbitration are missing.
+- The synchronous and SPI master modes of the UART are missing.
+- `onSerial()` gives the byte that the program sent, whatever `setSerialRate()` says.
+- An instruction reads and writes registers when it starts, not in its second
+  cycle: a time taken from an interrupt can be 1 cycle short.
+- `sendSerial()` waits for the program to switch the port on; a computer does not.
 
 ## Cannot be exact
 

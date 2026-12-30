@@ -14,6 +14,8 @@
 #include <string>
 #include <vector>
 
+#include <avr_twi.h>
+
 #include "UnoEmulator.h"
 
 struct Expected
@@ -53,6 +55,38 @@ static const Expected EXPECTED[] = {
     {"millis_with_timer0_off", 0, 1, false},
     {"power_down_woken_by_watchdog", 1, 1, false},
     {"sleep_without_enable_us", 0, 20, false},
+    // Times are from the write on, and include the loop that waits.
+    {"spi_f2_cycles", 16, 28, false},
+    {"spi_f16_cycles", 128, 142, false},
+    {"spi_f128_cycles", 1024, 1038, false},
+    {"spi_loop_all_modes", 8, 8, false},
+    {"spi_collision", 1, 1, false},
+    {"spi_first_byte_stays", 1, 1, false},
+    {"spi_stopped_by_prr", 0, 0, false},
+    {"spi_register_closed", 1, 1, false},
+    {"spi_goes_on", 1, 1, false},
+    {"spi_goes_on_data", 0x77, 0x77, false},
+    {"spi_loses_the_bus", 1, 1, false},
+    {"spi_slave_receives", 0x5C, 0x5C, false},
+    {"spi_slave_sends", 0xA6, 0xA6, false},
+    {"adc_by_timer0_in_200ms", 194, 197, false},
+    {"adc_by_timer1_cycles", 1728, 1745, false},
+    {"adc_by_pin_2", 1, 1, false},
+    {"adc_stopped_by_prr", 1, 1, false},
+    {"adc_goes_on", 1, 1, false},
+    // 1 of the match, up to 1 of the NOP, 4, JMP 3, PUSH 2 and up to 2 of LDS
+    {"interrupt_response", 10, 13, false},
+    {"top_below_the_counter", 1, 1, false},
+    {"late_enable_interrupts", 1, 1, false},
+    {"eeprom_ready_interrupts", 3, 3, false},
+    {"pulse_in_us", 498, 502, false},
+    {"twi_address_us", 110, 150, false},
+    // 29 bits of 10 us, and the loop of Wire that waits
+    {"twi_two_bytes_us", 290, 340, false},
+    {"twi_error", 0, 0, false},
+    {"twi_read_us", 290, 340, false},
+    {"twi_device", 1121, 1121, false},
+    {"woken_by_edge", 1, 1, false},
     {"on_pin_repeated_calls", 0, 0, false},
     // PWM of analogWrite(pin, 64): the rate, and the share of the time high as
     // onPin() tells it and as pin() reads it.
@@ -80,6 +114,41 @@ struct Wave
 {
     int pin, level = -1, rises = 0, samples = 0, sampledHigh = 0;
     double firstRise = 0, lastRise = 0, rose = 0, high = 0, highAtRise = 0;
+};
+
+// A device on the I2C bus, by simavr's messages.
+struct Device
+{
+    avr_irq_t *bus;
+    bool chosen = false;
+    std::vector<uint8_t> bytes = {};
+    size_t next = 0;
+
+    static void onMessage(avr_irq_t *, uint32_t value, void *param)
+    {
+        Device &device = *(Device *)param;
+        avr_twi_msg_irq_t message;
+        message.u.v = value;
+        const auto &twi = message.u.twi;
+        const auto answer = [&](uint8_t what, uint8_t data) {
+            avr_raise_irq(device.bus + TWI_IRQ_INPUT, avr_twi_irq_msg(what, twi.addr, data));
+        };
+        if (twi.msg & TWI_COND_STOP) device.chosen = false;
+        if (twi.msg & TWI_COND_START)
+        {
+            device.chosen = twi.addr >> 1 == 0x42;
+            device.next = 0;
+            if (device.chosen) answer(TWI_COND_ACK, 1);
+        }
+        if (!device.chosen) return;
+        if (twi.msg & TWI_COND_WRITE)
+        {
+            device.bytes.push_back(twi.data + 1);
+            answer(TWI_COND_ACK, 1);
+        }
+        if (twi.msg & TWI_COND_READ)
+            answer(TWI_COND_READ, device.next < device.bytes.size() ? device.bytes[device.next++] : 0xFF);
+    }
 };
 
 int main(int argc, char **argv)
@@ -121,6 +190,30 @@ int main(int argc, char **argv)
     };
 
     board.setPin(8, false);
+    board.setPin(2, true);
+    Device device = {avr_io_getirq(board.chip(), AVR_IOCTL_TWI_GETIRQ(0), 0)};
+    avr_irq_register_notify(device.bus + TWI_IRQ_OUTPUT, Device::onMessage, &device);
+
+    // What the sketch asks to be wired.
+    bool looped = false, pulses = false;
+    board.onPin(11, [&](bool high) { if (looped) board.setPin(12, high); });
+    int clocks = 0, slaveSent = 0;
+    const UnoEmulator::Event asMaster = [&](double now) {
+        const int bit = clocks / 2;
+        if (bit == 8)
+        {
+            seen["spi_slave_sends"] = slaveSent;
+            board.setPin(10, true);
+            return -1.0;
+        }
+        if (clocks % 2 == 0) board.setPin(11, (0x5C >> (7 - bit)) & 1);
+        else slaveSent = slaveSent << 1 | board.pin(12);
+        board.setPin(13, clocks++ % 2);
+        return now + 0.000002;
+    };
+    const auto soon = [&](double delay, std::function<void()> action) {
+        board.at(board.seconds() + delay, [action](double) { action(); return -1; });
+    };
     board.setAnalog(0, 1.0);
     board.setAnalog(1, 0.55);
 
@@ -153,6 +246,23 @@ int main(int argc, char **argv)
             }
             seen["on_pin_repeated_calls"] = repeated;
         }
+        else if (line == "LOOP") board.setPin(12, board.pin(11)), looped = true;
+        else if (line == "SELECT") looped = false, soon(0.001, [&] { board.setPin(10, false); });
+        else if (line == "SLAVE") soon(0.001, [&] { board.at(board.seconds(), asMaster); });
+        else if (line == "PIN2" || line == "WAKE")
+        {
+            soon(0.002, [&] { board.setPin(2, false); });
+            soon(0.004, [&] { board.setPin(2, true); });
+        }
+        else if (line == "PULSE")
+        {
+            pulses = true;
+            board.at(board.seconds(), [&](double now) {
+                board.setPin(4, !board.pin(4));
+                return pulses ? now + 0.0005 : -1;
+            });
+        }
+        else if (line == "PULSEEND") pulses = false;
         else if (line == "WDT") hung = board.seconds();
         else if (line == "DONE") done = true;
         line.clear();

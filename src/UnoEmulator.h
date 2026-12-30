@@ -9,8 +9,11 @@
 
 #include <sim_avr.h>
 
+#include "UnoAdcTriggers.h"
 #include "UnoClock.h"
+#include "UnoClocks.h"
 #include "UnoEvents.h"
+#include "UnoInterrupts.h"
 #include "UnoMeasurements.h"
 #include "UnoPins.h"
 #include "UnoSerial.h"
@@ -70,11 +73,16 @@ public:
     // -------------------------
 
     void onSerial(std::function<void(uint8_t byte)> callback) { serial.onByte(std::move(callback)); }
-    // Goes out as fast as the port of the program takes it. What is waiting is
-    // lost in a restart, and what comes while the chip is in a deep sleep.
+    // Goes bit by bit on pin 0, one byte after another, from when the program has
+    // the port on. As with a real board, a program that does not read in time
+    // loses bytes, and so does a chip in a deep sleep. What is waiting is lost in
+    // a restart.
     void sendSerial(const std::string &bytes) { serial.send(bytes); }
+    // Sends at that rate, in bits per second, whatever the program set; 0 goes
+    // back to that of the program.
+    void setSerialRate(double bauds) { serial.setRate(bauds); }
     // The rate the program set, which is not exactly the one it asked for.
-    double baudRate() const { return serial.baudRate(clock.rate()); }
+    double baudRate() const { return serial.baudRate(); }
 
     // -------------------------
     // THE BOARD
@@ -134,7 +142,7 @@ public:
     double longestInterruptsOffUs() const { return measurements.longestInterruptsOffUs(); }
     void measureInterruptsOff() { measurements.measureInterruptsOff(); }
 
-    // simavr's own chip, for what is not here, such as its I2C and SPI.
+    // simavr's own chip, for what is not here, such as its I2C.
     avr_t *chip() { return avr; }
 
 private:
@@ -150,8 +158,11 @@ private:
     UnoClock clock;
     UnoEvents events{clock};
     UnoPins pins;
-    UnoSerial serial;
-    UnoSleep sleep;
+    UnoSerial serial{clock, pins};
+    UnoClocks clocks;
+    UnoAdcTriggers triggers{clocks};
+    UnoInterrupts interrupts;
+    UnoSleep sleep{clocks};
     UnoMeasurements measurements;
     std::function<void()> startCallback;
 
