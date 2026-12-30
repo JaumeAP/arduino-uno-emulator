@@ -418,6 +418,15 @@ int main(int argc, char **argv)
         std::remove("sbi.hex");
     }
 
+    // With IVSEL the vectors are in the boot section: that of the EEPROM at byte 0x7E58.
+    {
+        std::ofstream("ivsel.hex") << ":1000000001E005BF02E005BF08E00FBB7894FFCF19\n:067E58002AE52EBBFFCF5E\n:00000001FF\n";
+        UnoEmulator moved("ivsel.hex");
+        moved.runUntil(0.001);
+        check(moved.read(0x3E) == 0x5A, "IVSEL moves the vectors to the boot section");
+        std::remove("ivsel.hex");
+    }
+
     // simavr stops at an empty line of a .hex.
     {
         std::ofstream("blank.hex") << ":02000000FFCF30\n\n:02000200A895BF\n:00000001FF\n";

@@ -69,6 +69,8 @@ UnoEmulator::UnoEmulator(const std::string &hexFile)
     avr->run_cycle_limit = 1; // one instruction at a time
     avr->sleep = doNotWait;
     serial.attach(avr);
+    registers.attach(avr); // after the others: it wraps what they registered
+    system.attach(avr);
     setTemperature(25);
 }
 
@@ -138,6 +140,7 @@ void UnoEmulator::resetNow()
 void UnoEmulator::afterReset(avr_cycle_count_t cycle, uint8_t causes)
 {
     avr->cycle = cycle;
+    system.restart(); // at 16 MHz again, before the reset is timed
     const auto startsAt = (avr_cycle_count_t)std::ceil(clock.cycles(clock.seconds(cycle) + RESET_SECONDS));
     resetting.done(startsAt);
     for (avr_cycle_timer_slot_t *slot = avr->cycle_timers.timer; slot; slot = slot->next)
@@ -199,10 +202,7 @@ void UnoEmulator::setTemperature(double celsius)
 
 void UnoEmulator::setClockError(double ppm)
 {
-    clock.setRate(avr->cycle, CPU_HZ * (1 + ppm / 1e6));
-    // For what has its own clock: the watchdog and the EEPROM.
-    avr->frequency = (uint32_t)lround(clock.rate());
-    events.reschedule();
+    system.setClockError(ppm);
 }
 
 void UnoEmulator::loadBootloader(const std::string &hexFile)

@@ -69,7 +69,7 @@ target_compile_options(simavr PRIVATE $<IF:$<COMPILE_LANGUAGE:CXX>,-Wall,-w>)
 # After every other folder: the chip's headers, and not the C library's.
 target_compile_options(simavr PRIVATE "$<$<COMPILE_LANGUAGE:C>:SHELL:-idirafter \"${AVR_INCLUDE}\">")
 
-add_library(uno_emulator STATIC src/UnoEmulator.cpp src/HexFile.cpp src/SimavrStep.cpp src/UnoAdcTriggers.cpp
+add_library(uno_emulator STATIC src/UnoEmulator.cpp src/HexFile.cpp src/SimavrStep.cpp src/UnoRegisters.cpp src/UnoSystem.cpp src/UnoAdcTriggers.cpp
     src/UnoBuses.cpp
     src/UnoClocks.cpp src/UnoEvents.cpp src/UnoInterrupts.cpp
     src/UnoMeasurements.cpp src/UnoPins.cpp src/UnoSerial.cpp src/UnoSleep.cpp)
@@ -100,6 +100,10 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     set_tests_properties(uno PROPERTIES FIXTURES_REQUIRED sketch TIMEOUT 60)
 
     # The emulator against what a real UNO does: docs/fidelity-audit.md.
+    add_executable(registers_test tests/registers_test.cpp)
+    target_compile_options(registers_test PRIVATE -Wall -Wextra)
+    target_link_libraries(registers_test PRIVATE uno_emulator)
+    add_test(NAME registers COMMAND registers_test)
     add_executable(conformance_test tests/conformance_test.cpp)
     target_compile_options(conformance_test PRIVATE -Wall -Wextra)
     target_link_libraries(conformance_test PRIVATE uno_emulator)

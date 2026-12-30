@@ -1,0 +1,32 @@
+diff --git a/simavr/sim/avr_watchdog.c b/simavr/sim/avr_watchdog.c
+index b7a5d01..f9d371e 100644
+--- a/simavr/sim/avr_watchdog.c
++++ b/simavr/sim/avr_watchdog.c
+@@ -111,6 +111,8 @@ static void avr_watchdog_write(
+ 	uint8_t old_wde = avr_regbit_get(avr, p->wde);
+ 	uint8_t old_wdie = avr_regbit_get(avr, p->watchdog.enable);
+ 	uint8_t old_wdce = avr_regbit_get(avr, p->wdce);
++	// Before the write: after it, a new period would never be seen as new.
++	uint8_t old_wdp = avr_regbit_get_array(avr, p->wdp, 4);
+ 	
+ 	uint8_t was_enabled = (old_wde || old_wdie);
+ 
+@@ -118,8 +120,6 @@ static void avr_watchdog_write(
+ 	avr_core_watch_write(avr, addr, v);
+ 
+ 	if (old_wdce) {
+-		uint8_t old_wdp = avr_regbit_get_array(avr, p->wdp, 4);
+-
+ 		// wdrf (watchdog reset flag) must be cleared before wde can be cleared.
+ 		if (avr_regbit_get(avr, p->wdrf))
+ 			avr_regbit_set(avr, p->wde);
+@@ -136,6 +136,9 @@ static void avr_watchdog_write(
+ 
+ 		if (wdce_v && wde_v) {
+ 			avr_regbit_set(avr, p->wdce);
++			// The sequence is written with WDE at 1, and it takes.
++			avr_regbit_set(avr, p->wde);
++			avr_watchdog_set_cycle_count_and_timer(avr, p, was_enabled, -1);
+ 
+ 			avr_cycle_timer_register(avr, 4, avr_wdce_clear, p);
+ 		} else {

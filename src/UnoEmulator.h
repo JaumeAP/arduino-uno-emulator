@@ -18,9 +18,11 @@
 #include "UnoInterrupts.h"
 #include "UnoMeasurements.h"
 #include "UnoPins.h"
+#include "UnoRegisters.h"
 #include "UnoReset.h"
 #include "UnoSerial.h"
 #include "UnoSleep.h"
+#include "UnoSystem.h"
 
 // An Arduino UNO R3 that runs a compiled program, a .hex file, one instruction
 // at a time. What is wired to the board is up to the program that uses this:
@@ -180,6 +182,8 @@ private:
     UnoSleep sleep{clocks};
     UnoMeasurements measurements;
     UnoBuses buses;
+    UnoRegisters registers;
+    UnoSystem system{clock, events};
     std::function<void()> startCallback;
 
     UnoReset resetting;

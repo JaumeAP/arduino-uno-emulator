@@ -10,6 +10,7 @@
 
 #include <avr_acomp.h>
 #include <avr_adc.h>
+#include "Atmega328p.h"
 #include "UnoParts.h"
 
 static constexpr int PINS = 20, FIRST_ANALOG = 14, ANALOG_INPUTS = 6, SERIAL_INPUT = 0;
@@ -157,7 +158,8 @@ bool UnoPins::isOutput(int pin) const
 bool UnoPins::hasPullUp(int pin) const
 {
     const Place place = placeOf(pin);
-    return !isOutput(pin) && ((avr->data[place.port->r_port] >> place.bit) & 1);
+    const bool off = avr->data[m328p::MCUCR] & 0x10; // PUD
+    return !off && !isOutput(pin) && ((avr->data[place.port->r_port] >> place.bit) & 1);
 }
 
 void UnoPins::Watch::look()

@@ -1,5 +1,5 @@
 diff --git a/simavr/sim/sim_interrupts.c b/simavr/sim/sim_interrupts.c
-index d4b68d5..2e7db01 100644
+index d4b68d5..02b14fe 100644
 --- a/simavr/sim/sim_interrupts.c
 +++ b/simavr/sim/sim_interrupts.c
 @@ -37,7 +37,7 @@ avr_interrupt_init(
@@ -37,10 +37,14 @@ index d4b68d5..2e7db01 100644
  
  	if (vector->pending) {
  		if (vector->trace)
-@@ -282,6 +285,7 @@ avr_service_interrupts(
+@@ -282,6 +285,11 @@ avr_service_interrupts(
  		_avr_push_addr(avr, avr->pc);
  		avr_sreg_set(avr, S_I, 0);
  		avr->pc = vector->vector * avr->vector_size;
++		// IVSEL of MCUCR puts the vectors in the boot section, which starts
++		// at 0x7E00 with the fuses of the UNO.
++		if (avr->data[0x55] & 0x02)
++			avr->pc += 0x7E00;
 +		avr->cycle += 4; // the response time
  
  		avr_raise_irq(vector->irq + AVR_INT_IRQ_RUNNING, 1);

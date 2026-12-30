@@ -9,7 +9,8 @@
 namespace m328p
 {
 // Addresses in the data space
-constexpr uint16_t SPCR = 0x4C, SMCR = 0x53, MCUSR = 0x54, WDTCSR = 0x60, PRR = 0x64, ADCSRA = 0x7A, ADCSRB = 0x7B;
+constexpr uint16_t SPCR = 0x4C, SMCR = 0x53, MCUSR = 0x54, MCUCR = 0x55, WDTCSR = 0x60, CLKPR = 0x61, PRR = 0x64,
+                   ADCSRA = 0x7A, ADCSRB = 0x7B, DIDR0 = 0x7E, DIDR1 = 0x7F;
 constexpr uint16_t RAM_START = 0x100, RAM_END = 0x8FF;
 
 constexpr uint8_t SE = 1 << 0;                                              // of SMCR
