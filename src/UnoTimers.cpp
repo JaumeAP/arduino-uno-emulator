@@ -378,18 +378,10 @@ static int onFlagBit(avr_t *avr, uint8_t bit, uint8_t value, void *param)
     return 1;
 }
 
-// An interrupt switched on with its flag already up comes at once.
 static void onMaskWrite(avr_t *avr, avr_io_addr_t address, uint8_t value, void *param)
 {
-    Timer &timer = *(Timer *)param;
-    timer.sync();
-    const uint8_t before = avr->data[address];
+    ((Timer *)param)->sync(); // the flags, as they are when it is written
     avr_core_watch_write(avr, address, value);
-    avr_int_vector_t *const vectors[] = {&timer.regs->overflow, &timer.regs->icr, &timer.regs->comp[0].interrupt,
-                                         &timer.regs->comp[1].interrupt};
-    for (avr_int_vector_t *vector : vectors)
-        if (vector->vector && ((value & ~before) >> vector->enable.bit & 1) && avr_regbit_get(avr, vector->raised))
-            avr_raise_interrupt(avr, vector);
 }
 
 static void onReset(avr_io_t *io);

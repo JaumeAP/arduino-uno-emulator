@@ -170,6 +170,7 @@ void UnoEmulator::afterReset(avr_cycle_count_t cycle, uint8_t causes)
     avr->data[MCUSR] = causes;
     atStart = false;
     clocks.restart();
+    interrupts.restart();
     triggers.restart();
     sleep.restart();
     events.reschedule();

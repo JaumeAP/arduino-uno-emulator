@@ -434,11 +434,6 @@ void onControlWrite(avr_t *avr, avr_io_addr_t address, uint8_t value, void *para
     uart.connectClock();
     // What is on its way still goes out.
     if ((before & ~value & TXEN) && !uart.sending) uart.releaseTransmitter();
-
-    // An interrupt switched on with its flag already up comes at once.
-    if (uart.a() & UDRE) uart.ready.set(true);
-    if (uart.count) uart.received.set(true);
-    if (uart.a() & TXC) avr_raise_interrupt(avr, &uart.regs->txc);
 }
 
 void onDividerWrite(avr_t *avr, avr_io_addr_t address, uint8_t value, void *param)

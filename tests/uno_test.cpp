@@ -470,6 +470,29 @@ int main(int argc, char **argv)
         check(text == "a0b0d8\r\n", "a byte lost before being read raises DOR", text);
     }
 
+    // An interrupt enabled with its flag up comes, also after a reset. The
+    // sketch has no routine for PCINT0, so it starts the program again.
+    {
+        UnoEmulator fresh(argv[1]);
+        const auto enable = [&] {
+            fresh.write(0x6B, 0x01); // pin 8
+            fresh.write(0x68, fresh.read(0x68) | 0x01);
+        };
+        fresh.setPin(8, false);
+        fresh.runUntil(0.1);
+        enable();
+        fresh.runUntil(0.2);
+        fresh.reset();
+        fresh.runUntil(0.4);
+        const int before = fresh.restarts();
+        fresh.write(0x6B, 0x01);
+        fresh.setPin(8, true);
+        enable();
+        fresh.runUntil(0.5);
+        check(fresh.restarts() == before + 1, "an interrupt enabled after a reset with its flag up comes",
+              std::to_string(fresh.restarts() - before));
+    }
+
     bootloader(argv[1], argv[2]);
     serialPins(argv[1]);
 

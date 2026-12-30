@@ -242,7 +242,6 @@ void onControlWrite(avr_t *avr, avr_io_addr_t address, uint8_t value, void *para
     // Whoever holds SS low already has the bus; one in the air does not.
     const bool wired = (spi.port->external.pull_mask >> SS) & 1;
     if (spi.master() && wired) spi.checkSelect();
-    if (spi.status() & SPIF) avr_raise_interrupt(avr, &spi.regs->spi);
 }
 
 // -------------------------
