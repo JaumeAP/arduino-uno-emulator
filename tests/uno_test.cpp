@@ -10,6 +10,8 @@
 #include <stdexcept>
 #include <string>
 
+#include <avr_uart.h>
+
 #include "UnoEmulator.h"
 
 static int failures = 0;
@@ -449,6 +451,23 @@ int main(int argc, char **argv)
         fresh.write(0xC2, fresh.read(0xC2) | 0x40); // UMSEL00: synchronous
         check(std::abs(fresh.baudRate() / asynchronous - 4) < 0.01, "the rate of the synchronous mode",
               std::to_string(fresh.baudRate()));
+    }
+
+    // Bytes given whole, faster than they are read: DOR says that one was lost.
+    {
+        UnoEmulator fresh(argv[1]);
+        std::string text;
+        fresh.onSerial([&](uint8_t byte) { text += (char)byte; });
+        fresh.runUntil(0.1);
+        text.clear();
+        avr_irq_t *in = avr_io_getirq(fresh.chip(), AVR_IOCTL_UART_GETIRQ('0'), UART_IRQ_INPUT);
+        avr_raise_irq(in, 'l');
+        fresh.at(0.1002, [&](double) {
+            for (char byte : std::string("abcd")) avr_raise_irq(in, (uint8_t)byte);
+            return -1.0;
+        });
+        fresh.runUntil(0.2);
+        check(text == "a0b0d8\r\n", "a byte lost before being read raises DOR", text);
     }
 
     bootloader(argv[1], argv[2]);

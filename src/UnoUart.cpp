@@ -9,6 +9,7 @@
 
 #include <avr_uart.h>
 
+#include "SpiShifter.h"
 #include "UartFormat.h"
 #include "UnoParts.h"
 
@@ -50,7 +51,7 @@ struct Uart
     uint32_t bitsIn;
 
     bool clockLevel; // of XCK, as a synchronous master
-    int half;        // of the 16 halves of a byte, as an SPI master
+    SpiShifter shift; // as an SPI master
 
     avr_t *avr() const { return io.avr; }
     uint8_t a() const { return avr()->data[regs->r_ucsra]; }
@@ -78,7 +79,7 @@ struct Uart
     void connectClock();
     void clock(bool level);
     void spiStart(uint8_t data);
-    void spiPutBit(int number);
+    void spiPutBit();
     avr_cycle_count_t spiHalfDone(avr_cycle_count_t when);
     avr_cycle_count_t endOfBit(avr_cycle_count_t when);
     void releaseTransmitter();
@@ -86,6 +87,7 @@ struct Uart
     void startBit();
     avr_cycle_count_t look(avr_cycle_count_t when);
     void frameEnd(bool stop);
+    void makeRoom();
     void take(Received got);
     void showFirst();
     void stopReceiving();
@@ -222,11 +224,7 @@ void Uart::clock(bool level)
         receiving = true;
         bitIn = 1;
         bitsIn = 0;
-        if (count == 3)
-        {
-            count = 2;
-            lost = true;
-        }
+        makeRoom();
     }
     else if (bitIn <= dataBits() + parity())
     {
@@ -249,7 +247,7 @@ void onExternalClock(avr_irq_t *irq, uint32_t value, void *param)
 // SPI MASTER
 // -------------------------
 
-void Uart::spiPutBit(int number) { line((frameData >> (c() & UDORD ? number : 7 - number)) & 1); }
+void Uart::spiPutBit() { line(shift.nextOut(c() & UDORD)); }
 
 avr_cycle_count_t onSpiHalf(avr_t *, avr_cycle_count_t when, void *param) { return ((Uart *)param)->spiHalfDone(when); }
 
@@ -257,36 +255,32 @@ void Uart::spiStart(uint8_t data)
 {
     frameData = data;
     sending = true;
-    half = 0;
-    bitsIn = 0;
-    if (!(c() & UCPHA)) spiPutBit(0);
+    shift.out = data;
+    shift.start();
+    if (!(c() & UCPHA)) spiPutBit();
     avr_cycle_timer_register(avr(), sampleCycles(), onSpiHalf, this);
 }
 
 avr_cycle_count_t Uart::spiHalfDone(avr_cycle_count_t when)
 {
-    const bool phase = c() & UCPHA, leading = half % 2 == 0, takes = leading != phase;
-    const int number = half / 2;
-    if (takes) bitsIn |= (uint32_t)avr_ioport_level(port, RXD) << (c() & UDORD ? number : 7 - number);
+    const bool phase = c() & UCPHA, leading = shift.leading(), takes = shift.takes(phase);
+    if (takes) shift.take(avr_ioport_level(port, RXD), c() & UDORD);
     avr_ioport_override(port, 0, XCK, true, (bool)(c() & UCPOL) == !leading);
-    half++;
-    if (!takes)
-    {
-        if (half / 2 < 8) spiPutBit(half / 2);
-    }
+    shift.half++;
+    if (!takes && !shift.done()) spiPutBit();
     const avr_cycle_count_t end = when + sampleCycles();
-    if (half < 16) return end;
+    if (shift.half < 16) return end;
     if (b() & RXEN)
     {
-        if (count == 3) count = 2, lost = true;
-        take({(uint16_t)bitsIn, 0});
+        makeRoom();
+        take({shift.in, 0});
     }
     endOfFrame();
     if (!sending) return 0;
     // The one that waited: endOfFrame() has made a frame of it.
-    half = 0;
-    bitsIn = 0;
-    if (!phase) spiPutBit(0);
+    shift.out = frameData;
+    shift.start();
+    if (!phase) spiPutBit();
     return end;
 }
 
@@ -330,12 +324,7 @@ avr_cycle_count_t Uart::look(avr_cycle_count_t when)
             receiving = false;
             return 0;
         }
-        // What was still waiting for a place in the buffer is written over.
-        if (count == 3)
-        {
-            count = 2;
-            lost = true;
-        }
+        makeRoom();
     }
     else if (bitIn <= dataBits() + parity()) bitsIn |= (uint32_t)level << (bitIn - 1);
     else
@@ -359,11 +348,19 @@ void Uart::frameEnd(bool stop)
     take(got);
 }
 
+// What was still waiting for a place in the buffer is written over.
+void Uart::makeRoom()
+{
+    if (count < 3) return;
+    count = 2;
+    lost = true;
+}
+
 void Uart::take(Received got)
 {
+    makeRoom();
     if (lost) got.errors |= DOR;
     lost = false;
-    if (count == 3) count = 2;
     buffer[count++] = got;
     showFirst();
 }

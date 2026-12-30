@@ -9,6 +9,7 @@
 #include <avr_spi.h>
 
 #include "Atmega328p.h"
+#include "SpiShifter.h"
 #include "UnoParts.h"
 
 using namespace m328p;
@@ -29,9 +30,7 @@ struct Spi
     bool stopped;
 
     bool moving;         // a byte is on its way
-    int half;            // of the 16 halves of its clock, as a master
-    int bits;            // how many have come in
-    uint8_t in, out;     // the shift register, as it comes and as it goes
+    SpiShifter shift;
     uint8_t received;    // what SPDR reads
     bool seen;           // SPSR was read with a flag up: SPDR clears it
     bool mosi, miso;     // the levels that it puts out
@@ -51,8 +50,8 @@ struct Spi
         return HALF[control() & 3] >> (status() & SPI2X);
     }
 
-    bool nextOut() const { return (out >> (control() & DORD ? bits : 7 - bits)) & 1; }
-    void takeBit(bool level) { in |= level << (control() & DORD ? bits : 7 - bits), bits++; }
+    bool nextOut() const { return shift.nextOut(control() & DORD); }
+    void takeBit(bool level) { shift.take(level, control() & DORD); }
     void putOut();
     void connectPins();
     void byteDone();
@@ -67,7 +66,7 @@ struct Spi
 
 void Spi::putOut()
 {
-    if (bits > 7) return;
+    if (shift.done()) return;
     if (master()) mosi = nextOut();
     else miso = nextOut();
     connectPins();
@@ -94,23 +93,22 @@ avr_cycle_count_t onHalf(avr_t *, avr_cycle_count_t when, void *param) { return 
 // and the other one puts out the next.
 avr_cycle_count_t Spi::halfDone(avr_cycle_count_t when)
 {
-    const bool leading = half % 2 == 0, takes = leading != phase();
+    const bool leading = shift.leading(), takes = shift.takes(phase());
     if (takes) takeBit(avr_ioport_level(port, MISO));
-    half++;
+    shift.half++;
     const avr_cycle_count_t next = when + halfClock();
     avr_ioport_override(port, 1, SCK, true, idleClock() == !leading);
     if (!takes) putOut();
-    if (half < 16) return next;
+    if (shift.half < 16) return next;
     byteDone();
     return 0;
 }
 
 void Spi::byteDone()
 {
-    const uint8_t sent = out;
-    received = out = in;
-    in = 0;
-    bits = 0;
+    const uint8_t sent = shift.out;
+    received = shift.out = shift.in;
+    shift.start();
     moving = false;
     // Who is at the other side as a whole byte can give its own now.
     avr_raise_irq(io.irq + SPI_IRQ_OUTPUT, sent);
@@ -126,7 +124,7 @@ void onByteIn(avr_irq_t *, uint32_t value, void *param)
         spi.received = value;
         return;
     }
-    spi.in = value;
+    spi.shift.in = value;
     spi.byteDone();
 }
 
@@ -142,7 +140,7 @@ void Spi::clockEdge(bool level)
     }
     moving = true;
     takeBit(avr_ioport_level(port, MOSI));
-    if (bits == 8) byteDone();
+    if (shift.done()) byteDone();
 }
 
 void Spi::checkSelect()
@@ -151,7 +149,7 @@ void Spi::checkSelect()
     if (!master())
     {
         moving = false;
-        bits = in = 0;
+        shift.start();
         if (selected() && !phase()) putOut();
         connectPins();
         return;
@@ -204,14 +202,14 @@ void onDataWrite(avr_t *avr, avr_io_addr_t, uint8_t value, void *param)
         spi.setStatus(spi.status() | WCOL);
         return;
     }
-    spi.out = value;
+    spi.shift.out = value;
     if (!spi.master())
     {
         if (spi.selected() && !spi.phase()) spi.putOut();
         return;
     }
     spi.moving = true;
-    spi.half = spi.bits = spi.in = 0;
+    spi.shift.start();
     if (!spi.phase()) spi.putOut();
     avr_cycle_timer_register(avr, spi.halfClock(), onHalf, &spi);
 }
@@ -238,7 +236,7 @@ void onControlWrite(avr_t *avr, avr_io_addr_t address, uint8_t value, void *para
     {
         avr_cycle_timer_cancel(avr, onHalf, &spi);
         spi.moving = false;
-        spi.bits = spi.in = 0;
+        spi.shift.start();
     }
     spi.connectPins();
     // Whoever holds SS low already has the bus; one in the air does not.
@@ -257,8 +255,8 @@ void onReset(avr_io_t *io)
     avr_cycle_timer_cancel(io->avr, onHalf, &spi);
     spi.port = portOf(io->avr, 'B');
     spi.stopped = spi.moving = spi.seen = spi.mosi = spi.miso = false;
-    spi.half = spi.bits = 0;
-    spi.in = spi.out = spi.received = 0;
+    spi.shift = {};
+    spi.received = 0;
     avr_irq_register_notify(spi.port->io.irq + SCK, onClockPin, &spi);
     avr_irq_register_notify(spi.port->io.irq + SS, onSelectPin, &spi);
     avr_irq_register_notify(io->irq + SPI_IRQ_INPUT, onByteIn, &spi);
