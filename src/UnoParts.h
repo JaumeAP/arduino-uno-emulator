@@ -85,3 +85,24 @@ struct LastingInterrupt
 };
 
 avr_ioport_t *portOf(avr_t *avr, char name);
+
+// Makes a part for simavr, with `irqCount` IRQs that others find by
+// `irqRequest`. T has its avr_io_t first, as `io`, and stopClock() for the
+// requests to stop one, which may not be for it.
+template <typename T>
+T *makePart(avr_t *avr, const char *kind, const char *const *irqNames, uint32_t irqRequest, int irqCount,
+            void (*reset)(avr_io_t *))
+{
+    T *part = new T();
+    part->io.kind = kind;
+    part->io.irq_names = const_cast<const char **>(irqNames);
+    part->io.reset = reset;
+    part->io.ioctl = [](avr_io_t *io, uint32_t request, void *param) {
+        if (request == STOP_CLOCK) ((T *)io)->stopClock(*(StopClock *)param);
+        if (request == RELEASE) ((Released *)param)->emplace_back((T *)io);
+        return -1;
+    };
+    avr_register_io(avr, &part->io);
+    avr_io_setirqs(&part->io, irqRequest, irqCount, nullptr);
+    return part;
+}

@@ -52,6 +52,7 @@ struct Spi
 
     bool nextOut() const { return shift.nextOut(control() & DORD); }
     void takeBit(bool level) { shift.take(level, control() & DORD); }
+    void stopClock(const StopClock &request);
     void putOut();
     void connectPins();
     void byteDone();
@@ -59,6 +60,13 @@ struct Spi
     void clockEdge(bool level);
     void checkSelect();
 };
+
+avr_cycle_count_t onHalf(avr_t *, avr_cycle_count_t when, void *param);
+
+void Spi::stopClock(const StopClock &request)
+{
+    if (!strcmp(request.kind, io.kind)) power.handle(&io, request, {onHalf});
+}
 
 // -------------------------
 // THE PINS
@@ -262,29 +270,15 @@ void onReset(avr_io_t *io)
     avr_irq_register_notify(io->irq + SPI_IRQ_INPUT, onByteIn, &spi);
 }
 
-int onRequest(avr_io_t *io, uint32_t request, void *param)
-{
-    if (request == STOP_CLOCK && !strcmp(((StopClock *)param)->kind, io->kind))
-        ((Spi *)io)->power.handle(io, *(StopClock *)param, {onHalf});
-    if (request == RELEASE) ((Released *)param)->emplace_back((Spi *)io);
-    return -1;
-}
-
 const char *const IRQ_NAMES[SPI_IRQ_COUNT] = {"8<in", "8<out"};
 
 } // namespace
 
 extern "C" void avr_spi_init(avr_t *avr, avr_spi_t *regs)
 {
-    Spi *spi = new Spi();
-    spi->io.kind = SPI_KIND;
-    spi->io.irq_names = const_cast<const char **>(IRQ_NAMES);
-    spi->io.reset = onReset;
-    spi->io.ioctl = onRequest;
+    Spi *spi = makePart<Spi>(avr, SPI_KIND, IRQ_NAMES, AVR_IOCTL_SPI_GETIRQ(regs->name), SPI_IRQ_COUNT, onReset);
     spi->regs = regs;
-    avr_register_io(avr, &spi->io);
     avr_register_vector(avr, &regs->spi);
-    avr_io_setirqs(&spi->io, AVR_IOCTL_SPI_GETIRQ(regs->name), SPI_IRQ_COUNT, nullptr);
 
     avr_register_io_write(avr, regs->r_spdr, onDataWrite, spi);
     avr_register_io_read(avr, regs->r_spdr, onDataRead, spi);

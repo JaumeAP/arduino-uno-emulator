@@ -73,6 +73,7 @@ struct Uart
     bool parity() const { return format().parity(); }
     bool parityOf(uint32_t bits) const { return format().parityOf(bits); }
 
+    void stopClock(const StopClock &request);
     void send(uint16_t data);
     void line(bool level) { avr_ioport_override(port, 0, TXD, true, level); }
     void endOfFrame();
@@ -92,6 +93,16 @@ struct Uart
     void showFirst();
     void stopReceiving();
 };
+
+avr_cycle_count_t onBitOut(avr_t *, avr_cycle_count_t when, void *param);
+avr_cycle_count_t onLook(avr_t *, avr_cycle_count_t when, void *param);
+avr_cycle_count_t onClockHalf(avr_t *, avr_cycle_count_t when, void *param);
+avr_cycle_count_t onSpiHalf(avr_t *, avr_cycle_count_t when, void *param);
+
+void Uart::stopClock(const StopClock &request)
+{
+    if (!strcmp(request.kind, io.kind)) power.handle(&io, request, {onBitOut, onLook, onClockHalf, onSpiHalf});
+}
 
 // -------------------------
 // TRANSMITTER
@@ -477,33 +488,19 @@ void onReset(avr_io_t *io)
     avr_irq_register_notify(io->irq + UART_IRQ_INPUT, onByteIn, &uart);
 }
 
-int onRequest(avr_io_t *io, uint32_t request, void *param)
-{
-    if (request == STOP_CLOCK && !strcmp(((StopClock *)param)->kind, io->kind))
-        ((Uart *)io)->power.handle(io, *(StopClock *)param, {onBitOut, onLook, onClockHalf, onSpiHalf});
-    if (request == RELEASE) ((Released *)param)->emplace_back((Uart *)io);
-    return -1;
-}
-
 const char *const IRQ_NAMES[UART_IRQ_COUNT] = {"8<in", "8>out", ">xon", ">xoff"};
 
 } // namespace
 
 extern "C" void avr_uart_init(avr_t *avr, avr_uart_t *regs)
 {
-    Uart *uart = new Uart();
-    uart->io.kind = UART_KIND;
-    uart->io.irq_names = const_cast<const char **>(IRQ_NAMES);
-    uart->io.reset = onReset;
-    uart->io.ioctl = onRequest;
+    Uart *uart = makePart<Uart>(avr, UART_KIND, IRQ_NAMES, AVR_IOCTL_UART_GETIRQ(regs->name), UART_IRQ_COUNT, onReset);
     uart->regs = regs;
-    avr_register_io(avr, &uart->io);
     avr_register_vector(avr, &regs->rxc);
     avr_register_vector(avr, &regs->txc);
     avr_register_vector(avr, &regs->udrc);
     uart->received.attach(avr, &regs->rxc);
     uart->ready.attach(avr, &regs->udrc);
-    avr_io_setirqs(&uart->io, AVR_IOCTL_UART_GETIRQ(regs->name), UART_IRQ_COUNT, nullptr);
 
     avr_register_io_write(avr, regs->r_udr, onDataWrite, uart);
     avr_register_io_read(avr, regs->r_udr, onDataRead, uart);

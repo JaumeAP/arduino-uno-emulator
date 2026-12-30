@@ -111,6 +111,7 @@ struct Timer
     void tickAtEvent();
     void sync();
     avr_cycle_count_t nextEvent() const;
+    void stopClock(const StopClock &request);
     void schedule();
     void restartClock();
 
@@ -232,6 +233,20 @@ void Timer::schedule()
     const avr_cycle_count_t next = nextEvent();
     if (next) avr_cycle_timer_register(avr(), next - avr()->cycle, onEvent, this);
     else avr_cycle_timer_cancel(avr(), onEvent, this);
+}
+
+// The clock of a sleep mode, which stops the count where it is.
+void Timer::stopClock(const StopClock &request)
+{
+    if (strcmp(request.kind, number == 2 ? TIMER2_KIND : TIMER_KIND) || request.stopped == asleep) return;
+    if (request.stopped)
+    {
+        sync();
+        asleepSince = avr()->cycle;
+    }
+    else prescalerStart += avr()->cycle - asleepSince;
+    asleep = request.stopped;
+    schedule();
 }
 
 // The count stays, whatever the clock did before.
@@ -440,20 +455,6 @@ static void onCapturePin(avr_irq_t *irq, uint32_t value, void *param)
 // THE PART OF THE CHIP
 // -------------------------
 
-// The clock of a sleep mode, which stops the count where it is.
-static void stopClock(Timer &timer, bool stopped)
-{
-    if (stopped == timer.asleep) return;
-    if (stopped)
-    {
-        timer.sync();
-        timer.asleepSince = timer.avr()->cycle;
-    }
-    else timer.prescalerStart += timer.avr()->cycle - timer.asleepSince;
-    timer.asleep = stopped;
-    timer.schedule();
-}
-
 static void onReset(avr_io_t *io)
 {
     Timer &timer = *(Timer *)io;
@@ -486,27 +487,12 @@ static const char *const IRQ_NAMES[TIMER_IRQ_COUNT] = {"8>pwm0", "8>pwm1", "8>pw
 
 extern "C" void avr_timer_init(avr_t *avr, avr_timer_t *regs)
 {
-    Timer *timer = new Timer();
-    timer->io.kind = "timer";
-    timer->io.irq_names = const_cast<const char **>(IRQ_NAMES);
-    timer->io.reset = onReset;
-    timer->io.ioctl = [](avr_io_t *io, uint32_t request, void *param) {
-        if (request == STOP_CLOCK)
-        {
-            const StopClock &clock = *(StopClock *)param;
-            const char *mine = ((Timer *)io)->number == 2 ? TIMER2_KIND : TIMER_KIND;
-            if (!strcmp(clock.kind, mine)) stopClock(*(Timer *)io, clock.stopped);
-        }
-        if (request == RELEASE) ((Released *)param)->emplace_back((Timer *)io);
-        return -1;
-    };
+    Timer *timer = makePart<Timer>(avr, TIMER_KIND, IRQ_NAMES, AVR_IOCTL_TIMER_GETIRQ(regs->name), TIMER_IRQ_COUNT, onReset);
     timer->regs = regs;
     timer->number = regs->name - '0';
     timer->max = regs->r_tcnth ? 0xFFFF : 0xFF;
-    avr_register_io(avr, &timer->io);
     avr_register_vector(avr, &regs->overflow);
     avr_register_vector(avr, &regs->icr);
-    avr_io_setirqs(&timer->io, AVR_IOCTL_TIMER_GETIRQ(regs->name), TIMER_IRQ_COUNT, nullptr);
 
     avr_register_io_write(avr, regs->wgm[0].reg, onControl, timer);
     avr_register_io_write(avr, regs->cs[0].reg, onControl, timer);

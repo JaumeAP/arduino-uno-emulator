@@ -128,6 +128,7 @@ struct Twi
     void release();
     void reset();
 
+    void stopClock(const StopClock &request);
     void look();
     void started();
     void stopped();
@@ -195,6 +196,16 @@ void Twi::pullScl(bool low)
 // -------------------------
 // THE CLOCK OF THE MASTER
 // -------------------------
+
+avr_cycle_count_t onSecondHalf(avr_t *, avr_cycle_count_t when, void *param);
+avr_cycle_count_t onStart(avr_t *, avr_cycle_count_t when, void *param);
+avr_cycle_count_t onLowEnd(avr_t *, avr_cycle_count_t when, void *param);
+avr_cycle_count_t onHighEnd(avr_t *, avr_cycle_count_t when, void *param);
+
+void Twi::stopClock(const StopClock &request)
+{
+    if (!strcmp(request.kind, io.kind)) power.handle(&io, request, {onSecondHalf, onStart, onLowEnd, onHighEnd});
+}
 
 // These are stopped with the clock of the part, in a sleep mode.
 avr_cycle_count_t onLowEnd(avr_t *, avr_cycle_count_t, void *param)
@@ -666,14 +677,6 @@ void onReset(avr_io_t *io)
     avr_irq_register_notify(io->irq + TWI_IRQ_INPUT, onMessage, &twi);
 }
 
-int onRequest(avr_io_t *io, uint32_t request, void *param)
-{
-    if (request == STOP_CLOCK && !strcmp(((StopClock *)param)->kind, io->kind))
-        ((Twi *)io)->power.handle(io, *(StopClock *)param, {onSecondHalf, onStart, onLowEnd, onHighEnd});
-    if (request == RELEASE) ((Released *)param)->emplace_back((Twi *)io);
-    return -1;
-}
-
 const char *const IRQ_NAMES[TWI_IRQ_COUNT] = {"8<input", "32>output", "8>status"};
 
 } // namespace
@@ -689,17 +692,10 @@ extern "C" uint32_t avr_twi_irq_msg(uint8_t msg, uint8_t addr, uint8_t data)
 
 extern "C" void avr_twi_init(avr_t *avr, avr_twi_t *regs)
 {
-    Twi *part = new Twi();
-    Twi &twi = *part;
-    twi.io.kind = TWI_KIND;
-    twi.io.irq_names = const_cast<const char **>(IRQ_NAMES);
-    twi.io.reset = onReset;
-    twi.io.ioctl = onRequest;
+    Twi &twi = *makePart<Twi>(avr, TWI_KIND, IRQ_NAMES, AVR_IOCTL_TWI_GETIRQ(regs->name), TWI_IRQ_COUNT, onReset);
     twi.regs = regs;
-    avr_register_io(avr, &twi.io);
     avr_register_vector(avr, &regs->twi);
     twi.interrupt.attach(avr, &regs->twi);
-    avr_io_setirqs(&twi.io, AVR_IOCTL_TWI_GETIRQ(regs->name), TWI_IRQ_COUNT, nullptr);
 
     avr_register_io_write(avr, regs->r_twcr, onControlWrite, &twi);
     avr_register_io_write(avr, regs->r_twdr, onDataWrite, &twi);
