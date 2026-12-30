@@ -1,8 +1,8 @@
 diff --git a/simavr/sim/avr_eeprom.c b/simavr/sim/avr_eeprom.c
-index 49c7b16..234d9a7 100644
+index 49c7b16..228960d 100644
 --- a/simavr/sim/avr_eeprom.c
 +++ b/simavr/sim/avr_eeprom.c
-@@ -43,6 +43,7 @@ static avr_cycle_count_t
+@@ -43,10 +43,24 @@ static avr_cycle_count_t
  		void * param)
  {
  	avr_eeprom_t * p = (avr_eeprom_t *)param;
@@ -10,7 +10,24 @@ index 49c7b16..234d9a7 100644
  	avr_raise_interrupt(p->io.avr, &p->ready);
  	return 0;
  }
-@@ -56,6 +57,8 @@ avr_eeprom_write(
+ 
++// While a write runs, its address cannot be changed.
++static void
++avr_eeprom_write_address(
++		avr_t * avr,
++		avr_io_addr_t addr,
++		uint8_t v,
++		void * param)
++{
++	avr_eeprom_t * p = (avr_eeprom_t *)param;
++	if (!avr_regbit_get(avr, p->eepe))
++		avr_core_watch_write(avr, addr, v);
++}
++
+ static void
+ avr_eeprom_write(
+ 		avr_t * avr,
+@@ -56,6 +70,8 @@ avr_eeprom_write(
  {
  	avr_eeprom_t * p = (avr_eeprom_t *)param;
  	uint8_t eempe = avr_regbit_get(avr, p->eempe);
@@ -19,7 +36,7 @@ index 49c7b16..234d9a7 100644
  
  	avr_core_watch_write(avr, addr, v);
  
-@@ -63,6 +66,15 @@ avr_eeprom_write(
+@@ -63,6 +79,15 @@ avr_eeprom_write(
  		avr_cycle_timer_register(avr, 4, avr_eempe_clear, p);
  	}
  
@@ -35,7 +52,7 @@ index 49c7b16..234d9a7 100644
  	uint16_t ee_addr;
  	if (p->r_eearh)
  		ee_addr = avr->data[p->r_eearl] | (avr->data[p->r_eearh] << 8);
-@@ -79,19 +91,31 @@ avr_eeprom_write(
+@@ -79,19 +104,31 @@ avr_eeprom_write(
  	}
  	if (eempe && avr_regbit_get(avr, p->eepe)) {	// write operation
  		//	printf("eeprom write %04x <- %02x\n", addr, avr->data[p->r_eedr]);
@@ -69,5 +86,14 @@ index 49c7b16..234d9a7 100644
 +	if (!eempe)
 +		avr_regbit_clear(avr, p->eepe);
  	avr_regbit_clear(avr, p->eere);
+ }
+ 
+@@ -167,5 +204,8 @@ avr_eeprom_init(
+ 	avr_register_vector(avr, &p->ready);
+ 
+ 	avr_register_io_write(avr, p->r_eecr, avr_eeprom_write, p);
++	avr_register_io_write(avr, p->r_eearl, avr_eeprom_write_address, p);
++	if (p->r_eearh)
++		avr_register_io_write(avr, p->r_eearh, avr_eeprom_write_address, p);
  }
  

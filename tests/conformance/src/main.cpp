@@ -780,6 +780,56 @@ static void moreRules()
     report(F("uart_complete_cleared"), cleared);
 }
 
+static void busRules()
+{
+    cli();
+    // Writing SPDR during a transfer collides; reading SPSR and then SPDR
+    // clears both flags.
+    DDRB |= _BV(2) | _BV(3) | _BV(5);
+    SPSR = 0;
+    SPCR = _BV(SPE) | _BV(MSTR) | _BV(SPR1); // fosc/64: 512 cycles
+    SPDR = 0x55;
+    SPDR = 0xAA;
+    const uint8_t collided = (SPSR >> WCOL) & 1;
+    delayMicroseconds(60);
+    const uint8_t flags = SPSR & (_BV(SPIF) | _BV(WCOL));
+    (void)SPDR;
+    const uint8_t after = SPSR & (_BV(SPIF) | _BV(WCOL));
+    SPCR = 0;
+    DDRB &= ~(_BV(2) | _BV(3) | _BV(5));
+
+    // TWDR can only be written while TWINT is set.
+    TWCR = _BV(TWEN);
+    TWDR = 0x12;
+    const uint8_t twi = (TWCR >> TWWC) & 1;
+    TWCR = 0;
+
+    // While a write runs, the address of the EEPROM does not change.
+    eeprom_busy_wait();
+    EEAR = 104;
+    EEDR = 2;
+    EECR |= _BV(EEMPE);
+    EECR |= _BV(EEPE);
+    EEAR = 7;
+    const uint16_t address = EEAR;
+    eeprom_busy_wait();
+    sei();
+
+    // Disabling the receiver throws away what it holds.
+    Serial.flush();
+    const uint8_t control = UCSR0B;
+    UCSR0B = control & ~(_BV(RXEN0) | _BV(RXCIE0));
+    UCSR0B = control;
+    const uint8_t empty = (UCSR0A >> RXC0) & 1;
+
+    report(F("spi_collision"), collided);
+    report(F("spi_flags"), flags);
+    report(F("spi_flags_after_read"), after);
+    report(F("twi_write_collision"), twi);
+    report(F("eeprom_address_while_writing"), address);
+    report(F("uart_receiver_off"), empty);
+}
+
 void setup()
 {
     Serial.begin(115200);
@@ -861,6 +911,7 @@ void setup()
     chip();
     rules();
     moreRules();
+    busRules();
     TCCR1A = _BV(WGM10);
     TCCR1B = _BV(CS11) | _BV(CS10);
     TCNT1 = 0;

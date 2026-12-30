@@ -148,6 +148,12 @@ static const Expected EXPECTED[] = {
     {"adlar_at_once", 1, 1},
     {"uart_complete", 1, 1},
     {"uart_complete_cleared", 0, 0},
+    {"spi_collision", 1, 1},
+    {"spi_flags", 0xC0, 0xC0},
+    {"spi_flags_after_read", 0, 0},
+    {"twi_write_collision", 1, 1},
+    {"eeprom_address_while_writing", 104, 104},
+    {"uart_receiver_off", 0, 0},
     {"on_pin_repeated_calls", 0, 0},
     // PWM of analogWrite(pin, 64): the rate, and the share of the time high as
     // onPin() tells it and as pin() reads it.
