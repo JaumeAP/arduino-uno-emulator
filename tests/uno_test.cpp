@@ -370,6 +370,17 @@ int main(int argc, char **argv)
         check(text == "awake\r\n", "a pin that moves between two runs wakes a chip asleep", text);
     }
 
+    // A program that leaves the watchdog on after a restart by it: the WDT of
+    // 16 ms keeps restarting the board, each time after the 65 ms of the reset.
+    {
+        std::ofstream("wdt.hex") << ":1800000004B703FDFFCFF894A89508E10093600008E000936000FFCF11\n:00000001FF\n";
+        UnoEmulator looping("wdt.hex");
+        looping.runUntil(0.8);
+        check(looping.restarts() >= 8, "the watchdog restarts the board again and again",
+              std::to_string(looping.restarts()));
+        std::remove("wdt.hex");
+    }
+
     bootloader(argv[1], argv[2]);
     serialPins(argv[1]);
 

@@ -168,7 +168,8 @@ void UnoEmulator::afterReset(avr_cycle_count_t cycle, uint8_t causes)
 {
     avr->cycle = cycle;
     startsAt = (avr_cycle_count_t)std::ceil(clock.cycles(clock.seconds(cycle) + RESET_SECONDS));
-    for (avr_cycle_timer_slot_t *slot = avr->cycle_timers.timer; slot; slot = slot->next) slot->when += startsAt;
+    for (avr_cycle_timer_slot_t *slot = avr->cycle_timers.timer; slot; slot = slot->next)
+        slot->when = slot->when - cycle + startsAt; // those of the reset count from there
     avr->data[MCUSR_ADDRESS] = causes;
     atStart = false;
     clocks.restart();
