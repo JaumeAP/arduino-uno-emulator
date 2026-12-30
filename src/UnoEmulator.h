@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <vector>
 
 #include <sim_avr.h>
 
@@ -13,13 +14,15 @@
 #include "UnoMeasurements.h"
 #include "UnoPins.h"
 #include "UnoSerial.h"
+#include "UnoSleep.h"
 
 // An Arduino UNO R3 that runs a compiled program, a .hex file, one instruction
 // at a time. What is wired to the board is up to the program that uses this:
 // it moves the pins, reads and writes the serial port, and sees the restarts.
 //
-// Times are in seconds since power-on. They go on through a restart, and so do
-// the pins that are driven and the events of at().
+// Times are in seconds since the chip first started, 65 ms after power-on.
+// They go on through a restart, and so do the pins that are driven and the
+// events of at().
 class UnoEmulator
 {
 public:
@@ -36,7 +39,7 @@ public:
     // False if the program stopped for good before `end`: it crashed, or it
     // went to sleep with the interrupts off.
     bool runUntil(double end);
-    double seconds() const { return (double)avr->cycle / CPU_HZ; }
+    double seconds() const { return clock.seconds(avr->cycle); }
 
     // Calls `event` at that time with the time. It returns the time of its
     // next call, or a negative number not to be called again.
@@ -50,13 +53,17 @@ public:
     // Wires a pin to 5 V or to GND. A pin never set is in the air, where its
     // pull-up counts.
     void setPin(int pin, bool high) { pins.set(pin, high); }
+    // Wires a pin to a voltage: that of a digital input counts as high from
+    // 3 V, as low up to 1.5 V, and leaves it as it was in between. The analog
+    // comparator sees it too, on pins 6 and 7.
+    void setVoltage(int pin, double volts) { pins.setVoltage(pin, volts); }
+    // The same for an analog input: `input` is 0 for A0, and so on.
+    void setAnalog(int input, double volts);
     bool pin(int pin) const { return pins.level(pin); }
     bool isOutput(int pin) const { return pins.isOutput(pin); }
     bool hasPullUp(int pin) const { return pins.hasPullUp(pin); }
     // Called when the level of a pin changes, whoever changes it.
     void onPin(int pin, std::function<void(bool high)> callback) { pins.watch(pin, std::move(callback)); }
-    // `input` is 0 for A0, and so on.
-    void setAnalog(int input, double volts) { pins.setAnalog(input, volts); }
 
     // -------------------------
     // SERIAL PORT
@@ -64,10 +71,41 @@ public:
 
     void onSerial(std::function<void(uint8_t byte)> callback) { serial.onByte(std::move(callback)); }
     // Goes out as fast as the port of the program takes it. What is waiting is
-    // lost in a restart.
+    // lost in a restart, and what comes while the chip is in a deep sleep.
     void sendSerial(const std::string &bytes) { serial.send(bytes); }
     // The rate the program set, which is not exactly the one it asked for.
-    double baudRate() const { return serial.baudRate(); }
+    double baudRate() const { return serial.baudRate(clock.rate()); }
+
+    // -------------------------
+    // THE BOARD
+    // -------------------------
+
+    // Presses the reset button and lets it go. A computer that opens the serial
+    // port does the same. It happens when the board runs again.
+    void reset();
+
+    // The supply, 5 V unless told otherwise. Below 2.7 V the chip stops, and
+    // starts again when it comes back; from close to 0 V that is a power-on,
+    // which loses the RAM but not the EEPROM.
+    void setSupply(double volts);
+
+    // The 1024 bytes that the program keeps without power. A shorter one
+    // leaves the rest as it is.
+    std::vector<uint8_t> eeprom() const;
+    void setEeprom(const std::vector<uint8_t> &bytes);
+
+    // What the sensor inside the chip feels: 25 C unless told otherwise.
+    void setTemperature(double celsius);
+
+    // How far the clock is from 16 MHz, in parts per million: up to 5000 or so
+    // either way in a real board, whose clock is a ceramic resonator.
+    void setClockError(double ppm);
+
+    // Puts a bootloader in the last 512 bytes, before the board runs, and
+    // starts there as a real UNO does. The one of the UNO is
+    // optiboot_atmega328.hex, which comes with the Arduino core. Throws
+    // std::runtime_error if the file is not one.
+    void loadBootloader(const std::string &hexFile);
 
     // -------------------------
     // RESTARTS AND FAULTS
@@ -100,17 +138,28 @@ public:
     avr_t *chip() { return avr; }
 
 private:
+    // The bits of MCUSR
+    static constexpr uint8_t POWER_ON = 1, EXTERNAL_RESET = 2, BROWN_OUT = 4, WATCHDOG_RESET = 8;
+
     void started();
+    void resetNow();
+    void afterReset(avr_cycle_count_t cycle, uint8_t causes);
+    bool runInstruction();
 
     avr_t *avr = nullptr;
-    UnoEvents events;
+    UnoClock clock;
+    UnoEvents events{clock};
     UnoPins pins;
     UnoSerial serial;
+    UnoSleep sleep;
     UnoMeasurements measurements;
     std::function<void()> startCallback;
 
     int starts = 0;
     bool atStart = false;
+    uint8_t resetCauses = 0;
+    bool resetDue = false, noSupply = false, ramLost = false;
+    avr_cycle_count_t startsAt = 0; // the end of the last reset
     avr_flashaddr_t hungAt = 0;
     bool hung = false;
     uint8_t replaced[2] = {};

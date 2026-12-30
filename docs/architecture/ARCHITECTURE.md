@@ -23,20 +23,28 @@ flowchart TD
     run[run-uno: src/run-uno.cpp] -->|calls| lib[UnoEmulator]
     t[uno_test: tests/uno_test.cpp] -->|calls| lib
     lib -->|checks the file| hex[HexFile]
-    lib -->|delegates| parts[UnoPins, UnoSerial, UnoEvents, UnoMeasurements]
-    lib -->|runs| sim[simavr static library]
+    lib -->|delegates| parts[UnoPins, UnoSerial, UnoEvents, UnoSleep, UnoMeasurements]
+    lib -->|runs| sim[simavr static library, patched]
+    sim -->|avr_timer_init| timers[UnoTimers]
+    parts -->|stop and resume, UnoSleep only| timers
     parts -->|IRQs, timers, registers| sim
     sketch[tests/sketch] -->|firmware.hex| t
 ```
 
+- **UnoTimers** (`src/UnoTimers.cpp`) is the model of the three timers. It takes the
+  place of simavr's `avr_timer.c`, and is compiled into the simavr library, which calls it.
+- **patches/** corrects simavr's ADC, UART, EEPROM, ports and flash reads.
+  `cmake/PatchSimavr.cmake` applies them when CMake fetches simavr.
 - **uno_emulator** is the library. `UnoEmulator` (`src/UnoEmulator.h`) is its
   interface: it loads the program, runs it, handles restarts and faults, and
   delegates to the parts below, which do not use each other.
-  - `UnoPins`: Arduino pin numbers to port registers, levels, analog inputs.
+  - `UnoPins`: Arduino pin numbers to port registers, levels, voltages.
+  - `UnoSleep`: what each sleep mode stops, and waking up.
+  - `UnoClock`: cycles to seconds and back, with the error of the clock.
   - `UnoSerial`: the UART both ways.
   - `UnoEvents`: calls at a given time.
   - `UnoMeasurements`: untouched RAM and time with interrupts off.
-  - `HexFile`: whether a file is whole Intel HEX.
+  - `HexFile`: reads Intel HEX, and refuses a file that is not whole.
 - **run-uno** parses options and prints the serial output and a summary.
 - **simavr** is fetched at a pinned commit; `CMakeLists.txt` compiles only the
   ATmega328P and generates the two files simavr's own Makefile would.
@@ -47,7 +55,8 @@ flowchart TD
 
 All state is in memory, one `UnoEmulator` per simulated board: the simavr chip,
 the driven pin levels (`UnoPins`), queued serial input (`UnoSerial`) and events
-(`UnoEvents`). The only file read is the `.hex`. simavr's logger is process-wide
+(`UnoEvents`). The library reads only `.hex` files; `run-uno --eeprom` also
+writes one. simavr's logger is process-wide
 and is replaced by the constructor.
 
 ## Key flows
@@ -55,35 +64,33 @@ and is replaced by the constructor.
 ### Running
 
 1. The constructor checks the file, loads it with `sim_setup_firmware`, fills
-   RAM with a marker (`0xC5`, used by `untouchedRam`) and hooks the UART and the
-   timer flag registers.
-2. `runUntil` calls `avr_run` one instruction at a time.
+   RAM with a marker (`0xC5`, used by `untouchedRam`) and hooks the UART.
+2. `runUntil` calls `avr_run` one instruction at a time. While the chip sleeps
+   (`UnoSleep::pass`) or is held in reset, it goes from one scheduled action to the next.
 3. It returns false when the program crashes or sleeps with interrupts off.
 
-### Restart (watchdog or `hang()`)
+### Restart (watchdog, `reset()` or supply)
 
 ```mermaid
 sequenceDiagram
     participant R as runUntil
     participant S as simavr
-    R->>S: avr_run
+    R->>S: avr_run (watchdog) or avr_reset
     S-->>R: reset, cycle counter back to 0
-    R->>R: restore cycle count
-    R->>R: at pc 0: started()
+    R->>R: afterReset(): restore cycle count and MCUSR
     R->>S: register events again, drive pins again
+    R->>R: 65 ms held in reset
+    R->>R: at the reset address: started()
     R->>R: call onStart
 ```
 
 `hang()` writes a jump-to-itself in flash; `started()` restores it.
 
-### Workaround in simavr
-
-A write to TIFR0..TIFR2 goes to `onTimerFlagWrite`, which also removes cleared
-interrupts from simavr's pending queue.
+The reset address is 0, or that of the bootloader after `loadBootloader()`.
 
 ## Build and test
 
-CMake 3.18+ builds `uno_emulator` and `run-uno`. When built on its own, `ctest`
+CMake 3.19+ builds `uno_emulator` and `run-uno`. When built on its own, `ctest`
 compiles `tests/sketch` with PlatformIO (`atmelavr@5.1.0`) and runs `uno_test`
 on the result. It does the same with
 `tests/conformance` and `conformance_test`, which compare the emulator with a
@@ -92,6 +99,5 @@ real UNO (`docs/fidelity-audit.md`). Consumers use `FetchContent` (`README.md`).
 
 ## Unknowns
 
-- Behaviour on macOS (`README.md` says not run yet).
 - Which repositories consume the library.
 - `vendor/` and `.claude/` hold assistant tooling, not part of the emulator.

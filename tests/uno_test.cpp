@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Jaume Puig
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-//   uno_test <the .hex of tests/sketch>
+//   uno_test <the .hex of tests/sketch> <optiboot_atmega328.hex>
 
 #include <cmath>
 #include <cstdio>
@@ -20,9 +20,60 @@ static void check(bool right, const char *what, const std::string &seen = "")
     failures += !right;
 }
 
+// Optiboot: it goes straight to the program at power-on, waits a second for a
+// new one after a reset, and can load one.
+static void bootloader(const std::string &program, const std::string &loader)
+{
+    bool refused = false;
+    try { UnoEmulator(program).loadBootloader(program); }
+    catch (const std::runtime_error &) { refused = true; }
+    check(refused, "a program is no bootloader");
+
+    UnoEmulator board(program);
+    board.loadBootloader(loader);
+    std::string out;
+    board.onSerial([&](uint8_t byte) { out += (char)byte; });
+    board.runUntil(0.05);
+    check(out == "ready\r\n", "Optiboot starts the program at power-on", out);
+
+    out.clear();
+    board.reset();
+    board.runUntil(0.9);
+    check(out.empty(), "it waits after a reset", out);
+    board.runUntil(1.6);
+    check(out == "ready\r\n", "and then starts it", out);
+    out.clear();
+    board.sendSerial("r");
+    board.runUntil(1.7);
+    check(out == "0\r\n", "the program does not see the cause", out);
+
+    // What avrdude sends: hello, the first page is a jump to itself, goodbye.
+    const auto say = [&](const std::string &bytes) {
+        out.clear();
+        board.sendSerial(bytes);
+        board.runUntil(board.seconds() + 0.03);
+        return out;
+    };
+    const std::string OK = "\x14\x10";
+    // It blinks for 0.4 s before it listens.
+    board.reset();
+    board.runUntil(2.3);
+    check(say("0 ") == OK, "Optiboot answers");
+    check(say(std::string("U\0\0 ", 4)) == OK, "address");
+    std::string page(128, '\xFF');
+    page[0] = '\xFF';
+    page[1] = '\xCF';
+    check(say(std::string("d\0\x80" "F", 4) + page + " ") == OK, "a page");
+    check(say("Q ") == OK, "goodbye");
+    check(board.chip()->flash[0] == 0xFF && board.chip()->flash[1] == 0xCF, "a new program in the flash");
+    out.clear();
+    board.runUntil(5);
+    check(out.empty() && board.chip()->pc == 0, "which runs", out);
+}
+
 int main(int argc, char **argv)
 {
-    if (argc != 2) return 2;
+    if (argc != 3) return 2;
 
     bool refused = false;
     try { UnoEmulator none("missing.hex"); }
@@ -116,6 +167,90 @@ int main(int argc, char **argv)
           std::to_string(board.longestInterruptsOffUs()));
     check(board.untouchedRam() > 1000 && board.untouchedRam() < 2048, "untouched RAM",
           std::to_string(board.untouchedRam()));
+
+    // -------------------------
+    // THE BOARD
+    // -------------------------
+
+    // Between its thresholds an input stays as it was.
+    board.setVoltage(4, 2.2);
+    check((answer = ask("p")) == "0\r\n", "2.2 V after 0 V", answer);
+    board.setVoltage(4, 3.3);
+    check((answer = ask("p")) == "1\r\n", "3.3 V", answer);
+    board.setVoltage(4, 2.2);
+    check((answer = ask("p")) == "1\r\n", "2.2 V after 3.3 V", answer);
+    bool noSuchPin = false;
+    try { board.setPin(20, true); }
+    catch (const std::out_of_range &) { noSuchPin = true; }
+    check(noSuchPin, "there is no pin 20");
+
+    board.setVoltage(6, 2);
+    board.setVoltage(7, 1);
+    check((answer = ask("o")) == "1\r\n", "analog comparator, higher", answer);
+    board.setVoltage(7, 3);
+    check((answer = ask("o")) == "0\r\n", "analog comparator, lower", answer);
+
+    check(abs(atoi((answer = ask("t")).c_str()) - 292) <= 2, "25 C", answer);
+    board.setTemperature(85);
+    check(abs(atoi((answer = ask("t")).c_str()) - 353) <= 2, "85 C", answer);
+
+    ask("w");
+    check(board.eeprom()[7] == 42 && board.eeprom()[8] == 0xFF, "the EEPROM from outside");
+    board.setEeprom({0, 0, 0, 0, 0, 0, 0, 43});
+    check((answer = ask("k")) == "43\r\n", "an EEPROM put in", answer);
+    ask("r");
+
+    const int before = board.restarts();
+    board.reset();
+    const double pressed = board.seconds();
+    double restarted = 0;
+    board.onStart([&] { restarted = board.seconds(); });
+    board.runUntil(board.seconds() + 0.2);
+    check(board.restarts() == before + 1, "the reset button", std::to_string(board.restarts()));
+    check(fabs(restarted - pressed - 0.065) < 0.001, "a reset lasts 65 ms", std::to_string(restarted - pressed));
+    check((answer = ask("r")) == "2\r\n", "its cause", answer);
+
+    board.setSupply(2.5);
+    blinks = 0;
+    board.runUntil(board.seconds() + 1);
+    check(board.restarts() == before + 1 && blinks <= 1, "a brown-out stops the board");
+    check(!board.isOutput(13), "and lets the pins go");
+    board.setSupply(5);
+    board.runUntil(board.seconds() + 0.2);
+    check((answer = ask("r")) == "4\r\n", "its cause", answer);
+
+    board.setSupply(0);
+    board.runUntil(board.seconds() + 0.1);
+    board.setSupply(5);
+    board.runUntil(board.seconds() + 0.2);
+    check(board.restarts() == before + 3, "power off and on", std::to_string(board.restarts()));
+    check((answer = ask("r")) == "1\r\n", "its cause", answer);
+    check((answer = ask("k")) == "43\r\n", "it keeps the EEPROM", answer);
+
+    // A supply that comes and goes between two looks is still a power-on.
+    board.setSupply(0);
+    board.setSupply(5);
+    board.runUntil(board.seconds() + 0.2);
+    check((answer = ask("r")) == "1\r\n", "a short cut", answer);
+
+    board.setAnalog(0, 1.65);
+    board.setSupply(3.3);
+    check(abs(atoi((answer = ask("a")).c_str()) - 512) <= 2, "the supply is the analog reference", answer);
+    board.setSupply(5);
+
+    const double clockFrom = board.seconds();
+    const int millisFrom = atoi(ask("m").c_str());
+    board.setClockError(5000);
+    board.runUntil(clockFrom + 10);
+    const int counted = atoi((answer = ask("m")).c_str()) - millisFrom;
+    check(abs(counted - 10050) <= 5, "a clock 0.5 % fast", std::to_string(counted));
+    board.setClockError(0);
+
+    board.sendSerial("s");
+    board.runUntil(board.seconds() + 0.6);
+    check((answer = ask("r")) == "8\r\n", "the watchdog resets a chip asleep for good", answer);
+
+    bootloader(argv[1], argv[2]);
 
     board.sendSerial("x");
     check(!board.runUntil(board.seconds() + 1), "asleep for good");

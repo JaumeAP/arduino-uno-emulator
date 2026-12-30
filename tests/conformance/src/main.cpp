@@ -67,6 +67,61 @@ static uint16_t adc(uint8_t mux)
     return ADC;
 }
 
+// What the datasheet says of the timers beyond the PWM of analogWrite().
+static void timers()
+{
+    cli();
+    TCCR1A = 0;
+    TCCR1B = 0;
+    TCNT1 = 1000;
+    TCCR1B = 1;
+    TCCR1B = 0;
+    delayMicroseconds(10);
+    const uint16_t stopped = TCNT1;
+
+    // Clear on compare match: the counter never gets to the overflow.
+    OCR1A = 99;
+    TCNT1 = 0;
+    TCCR1B = _BV(WGM12) | _BV(CS10);
+    TIFR1 = 0xFF;
+    delayMicroseconds(100);
+    const uint8_t compare = TIFR1;
+
+    // Fast PWM takes a new compare value at the bottom: 20 is not seen in the
+    // period it is written in, nor 200 yet.
+    TCCR1B = 0;
+    OCR1B = 200;
+    TCNT1 = 0;
+    TCCR1A = _BV(WGM10);
+    TCCR1B = _BV(WGM12) | _BV(CS12) | _BV(CS10);
+    OCR1B = 20;
+    TIFR1 = 0xFF;
+    delayMicroseconds(3000);
+    const uint8_t buffered = TIFR1;
+
+    // Up and down: 510 ticks of 4 us.
+    TCCR2A = _BV(WGM20);
+    TCCR2B = _BV(CS22);
+    TCNT2 = 0;
+    TIFR2 = _BV(TOV2);
+    while (!(TIFR2 & _BV(TOV2))) {}
+    TIFR2 = _BV(TOV2);
+    TCCR1B = 0;
+    TCCR1A = 0;
+    TCNT1 = 0;
+    TCCR1B = _BV(CS11);
+    while (!(TIFR2 & _BV(TOV2))) {}
+    const uint16_t period = TCNT1;
+
+    TCCR1B = 0;
+    sei();
+
+    report("timer_stopped_keeps_count", stopped);
+    report("timer_ctc_flags", compare & (_BV(TOV1) | _BV(OCF1A)));
+    report("timer_compare_buffered", (buffered >> OCF1B) & 1);
+    report("timer2_phase_correct_half_us", period);
+}
+
 void setup()
 {
     Serial.begin(115200);
@@ -85,6 +140,8 @@ void setup()
     CYCLES("cycles_lds_sts", "lds r24,0x0100\nsts 0x0100,r24");
     CYCLES("cycles_push_pop", "push r0\npop r0");
     CYCLES("cycles_lpm", "lpm r24,Z");
+
+    timers();
 
     pinMode(8, OUTPUT);
     PINB = _BV(0);
@@ -136,6 +193,7 @@ void setup()
     PCICR = 0;
     TCCR1A = _BV(WGM10); // Timer1 as the core leaves it
     TCCR1B = _BV(CS11) | _BV(CS10);
+    TCNT1 = 0;                // or it would have to come down from far above its top
 
     const uint8_t pwm[] = {3, 5, 6, 9, 10, 11};
     for (uint8_t pin : pwm) analogWrite(pin, 64);
@@ -163,8 +221,15 @@ void setup()
     set_sleep_mode(SLEEP_MODE_PWR_DOWN);
     sleep_mode();
     uint8_t woke = watchdogs;
+    // SLEEP does nothing unless SE allows it, and in idle Timer0 goes on.
+    t = micros();
+    sleep_cpu();
+    unsigned long notAsleep = micros() - t;
+    set_sleep_mode(SLEEP_MODE_IDLE);
+    sleep_mode();
     wdt_disable();
     report("power_down_woken_by_watchdog", woke);
+    report("sleep_without_enable_us", notAsleep);
 
     mark("WDT");
     wdt_enable(WDTO_250MS);

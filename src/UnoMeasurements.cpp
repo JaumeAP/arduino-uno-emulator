@@ -11,9 +11,8 @@
 static constexpr uint16_t RAM_START = 0x100, RAM_END = 0x8FF;
 static constexpr uint8_t UNTOUCHED = 0xC5;
 
-void UnoMeasurements::attach(avr_t *chip)
+void UnoMeasurements::fillRam()
 {
-    avr = chip;
     memset(avr->data + RAM_START, UNTOUCHED, RAM_END - RAM_START + 1);
 }
 

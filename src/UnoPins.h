@@ -6,36 +6,56 @@
 #include <functional>
 #include <list>
 
+#include <avr_ioport.h>
 #include <sim_avr.h>
 
 // The pins of the board and what is wired to them.
 class UnoPins
 {
 public:
-    UnoPins() { driven.fill(-1); }
+    UnoPins();
     UnoPins(const UnoPins &) = delete;
     UnoPins &operator=(const UnoPins &) = delete;
 
-    void attach(avr_t *chip) { avr = chip; }
+    void attach(avr_t *chip);
     // Drives again the pins that a restart cleared.
     void restart();
+    // What a pin wired to 5 V, or an output, has.
+    void setSupply(double volts);
 
     void set(int pin, bool high);
+    void setVoltage(int pin, double volts);
     bool level(int pin) const;
     bool isOutput(int pin) const;
     bool hasPullUp(int pin) const;
     void watch(int pin, std::function<void(bool high)> callback);
-    void setAnalog(int input, double volts);
 
 private:
+    struct Place
+    {
+        const avr_ioport_t *port;
+        int bit;
+    };
     struct Watch
     {
+        const UnoPins *pins;
+        int pin;
+        bool last;
         std::function<void(bool)> callback;
+
+        void look();
     };
 
-    avr_irq_t *irq(int pin) const;
+    Place placeOf(int pin) const;
+    void drive(int pin, bool high);
+    void tellComparator(int pin);
+    double millivolts(int pin) const;
+    static void onConversion(avr_irq_t *, uint32_t value, void *param);
 
     avr_t *avr = nullptr;
+    std::array<avr_ioport_t *, 3> ports = {}; // D, B and C, as the pins go
     std::list<Watch> watches;
-    std::array<int8_t, 20> driven;
+    std::array<double, 20> wired; // volts; infinite for the supply, whatever it is
+    std::array<bool, 20> driven = {}, high = {};
+    double supply = 5;
 };

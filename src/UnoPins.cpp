@@ -2,94 +2,168 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "UnoPins.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
+#include <limits>
 #include <stdexcept>
 
+#include <avr_acomp.h>
 #include <avr_adc.h>
-#include <avr_ioport.h>
 
-struct PinPlace
-{
-    char port;
-    int bit;
-    uint16_t pin, ddr, output; // the addresses of its registers
-};
+static constexpr int PINS = 20, FIRST_ANALOG = 14, ANALOG_INPUTS = 6;
+static constexpr int COMPARATOR_PINS[2] = {6, 7}; // AIN0 and AIN1
 
-static PinPlace placeOf(int pin)
+UnoPins::UnoPins() { wired.fill(0); }
+
+void UnoPins::attach(avr_t *chip)
 {
-    if (pin < 0 || pin > 19) throw std::out_of_range("the UNO has pins 0 to 19");
-    if (pin < 8) return {'D', pin, 0x29, 0x2A, 0x2B};
-    if (pin < 14) return {'B', pin - 8, 0x23, 0x24, 0x25};
-    return {'C', pin - 14, 0x26, 0x27, 0x28};
+    avr = chip;
+    for (avr_io_t *part = avr->io_port; part; part = part->next)
+        if (!strcmp(part->kind, "port"))
+        {
+            avr_ioport_t *port = (avr_ioport_t *)part;
+            ports[port->name == 'D' ? 0 : port->name == 'B' ? 1 : 2] = port;
+        }
+    avr_irq_register_notify(avr_io_getirq(avr, AVR_IOCTL_ADC_GETIRQ, ADC_IRQ_OUT_TRIGGER), onConversion, this);
+}
+
+UnoPins::Place UnoPins::placeOf(int pin) const
+{
+    if (pin < 0 || pin >= PINS) throw std::out_of_range("the UNO has pins 0 to 19");
+    if (pin < 8) return {ports[0], pin};
+    if (pin < FIRST_ANALOG) return {ports[1], pin - 8};
+    return {ports[2], pin - FIRST_ANALOG};
 }
 
 void UnoPins::restart()
 {
     // The restart cleared the pins, and simavr ignores a level it believes is
     // already there.
-    for (int pin = 0; pin < (int)driven.size(); pin++)
-        if (driven[pin] >= 0 && level(pin) != (bool)driven[pin])
+    for (int pin = 0; pin < PINS; pin++)
+        if (driven[pin] && level(pin) != high[pin])
         {
-            avr_raise_irq(irq(pin), !driven[pin]);
-            avr_raise_irq(irq(pin), driven[pin]);
+            const Place place = placeOf(pin);
+            avr_raise_irq(place.port->io.irq + place.bit, !high[pin]);
+            avr_raise_irq(place.port->io.irq + place.bit, high[pin]);
         }
+    for (int pin : COMPARATOR_PINS) tellComparator(pin);
+    for (Watch &watch : watches) watch.look();
 }
 
-avr_irq_t *UnoPins::irq(int pin) const
+void UnoPins::setSupply(double volts)
 {
-    const PinPlace place = placeOf(pin);
-    return avr_io_getirq(avr, AVR_IOCTL_IOPORT_GETIRQ(place.port), place.bit);
+    supply = volts;
+    for (int pin = 0; pin < PINS; pin++)
+        if (driven[pin]) setVoltage(pin, wired[pin]);
 }
 
-void UnoPins::set(int pin, bool high)
+// -------------------------
+// WHAT IS WIRED
+// -------------------------
+
+void UnoPins::set(int pin, bool toSupply) { setVoltage(pin, toSupply ? std::numeric_limits<double>::infinity() : 0); }
+
+// The input has hysteresis: between its two thresholds it stays as it was.
+void UnoPins::setVoltage(int pin, double volts)
 {
-    const PinPlace place = placeOf(pin);
-    driven[pin] = high;
+    const bool before = level(pin); // and is there such a pin
+    wired[pin] = volts;
+    const bool nowHigh = volts >= 0.6 * supply || (volts > 0.3 * supply && (driven[pin] ? high[pin] : before));
+    drive(pin, nowHigh);
+    tellComparator(pin);
+}
+
+void UnoPins::drive(int pin, bool nowHigh)
+{
+    const Place place = placeOf(pin);
+    driven[pin] = true;
+    high[pin] = nowHigh;
 
     // So that a pull-up switched on does not move it.
     avr_ioport_external_t external = {};
-    external.name = place.port;
+    external.name = place.port->name;
     const int first = pin - place.bit;
-    for (int bit = 0; bit < 8 && first + bit < (int)driven.size(); bit++)
-        if (driven[first + bit] >= 0 && placeOf(first + bit).port == place.port)
+    for (int bit = 0; bit < 8 && first + bit < PINS; bit++)
+        if (driven[first + bit] && placeOf(first + bit).port == place.port)
         {
             external.mask |= 1 << bit;
-            external.value |= driven[first + bit] << bit;
+            external.value |= high[first + bit] << bit;
         }
-    avr_ioctl(avr, AVR_IOCTL_IOPORT_SET_EXTERNAL(place.port), &external);
-    avr_raise_irq(irq(pin), high);
+    avr_ioctl(avr, AVR_IOCTL_IOPORT_SET_EXTERNAL(place.port->name), &external);
+    // An output is stronger; the pin takes this when it is an input again.
+    if (!isOutput(pin)) avr_raise_irq(place.port->io.irq + place.bit, nowHigh);
 }
+
+// -------------------------
+// VOLTAGES
+// -------------------------
+
+double UnoPins::millivolts(int pin) const
+{
+    double volts = 0;
+    if (isOutput(pin)) volts = level(pin) ? supply : 0;
+    else if (driven[pin]) volts = std::min(wired[pin], supply);
+    else if (hasPullUp(pin)) volts = supply;
+    return volts * 1000;
+}
+
+void UnoPins::onConversion(avr_irq_t *, uint32_t, void *param)
+{
+    const UnoPins &pins = *(UnoPins *)param;
+    for (int input = 0; input < ANALOG_INPUTS; input++)
+        avr_raise_irq(avr_io_getirq(pins.avr, AVR_IOCTL_ADC_GETIRQ, ADC_IRQ_ADC0 + input),
+                      (uint32_t)lround(std::max(0.0, pins.millivolts(FIRST_ANALOG + input))));
+}
+
+void UnoPins::tellComparator(int pin)
+{
+    if (!driven[pin]) return;
+    int input;
+    if (pin == COMPARATOR_PINS[0]) input = ACOMP_IRQ_AIN0;
+    else if (pin == COMPARATOR_PINS[1]) input = ACOMP_IRQ_AIN1;
+    else if (pin >= FIRST_ANALOG) input = ACOMP_IRQ_ADC0 + pin - FIRST_ANALOG;
+    else return;
+    avr_raise_irq(avr_io_getirq(avr, AVR_IOCTL_ACOMP_GETIRQ, input),
+                  (uint32_t)lround(1000 * std::max(0.0, std::min(wired[pin], supply))));
+}
+
+// -------------------------
+// WHAT THE CHIP DOES
+// -------------------------
 
 bool UnoPins::level(int pin) const
 {
-    const PinPlace place = placeOf(pin);
-    return (avr->data[isOutput(pin) ? place.output : place.pin] >> place.bit) & 1;
+    const Place place = placeOf(pin);
+    return ((isOutput(pin) ? avr_ioport_output(place.port) : avr->data[place.port->r_pin]) >> place.bit) & 1;
 }
 
 bool UnoPins::isOutput(int pin) const
 {
-    const PinPlace place = placeOf(pin);
-    return (avr->data[place.ddr] >> place.bit) & 1;
+    const Place place = placeOf(pin);
+    return (avr->data[place.port->r_ddr] >> place.bit) & 1;
 }
 
 bool UnoPins::hasPullUp(int pin) const
 {
-    const PinPlace place = placeOf(pin);
-    return !isOutput(pin) && ((avr->data[place.output] >> place.bit) & 1);
+    const Place place = placeOf(pin);
+    return !isOutput(pin) && ((avr->data[place.port->r_port] >> place.bit) & 1);
+}
+
+void UnoPins::Watch::look()
+{
+    const bool now = pins->level(pin);
+    if (now == last) return;
+    last = now;
+    callback(now);
 }
 
 void UnoPins::watch(int pin, std::function<void(bool)> callback)
 {
-    watches.push_back({std::move(callback)});
+    const Place place = placeOf(pin);
+    watches.push_back({this, pin, level(pin), std::move(callback)});
     avr_irq_register_notify(
-        irq(pin),
-        [](avr_irq_t *, uint32_t value, void *param) { ((Watch *)param)->callback(value & 0xFF); },
+        place.port->io.irq + place.bit, [](avr_irq_t *, uint32_t, void *param) { ((Watch *)param)->look(); },
         &watches.back());
-}
-
-void UnoPins::setAnalog(int input, double volts)
-{
-    if (input < 0 || input > 5) throw std::out_of_range("the UNO has analog inputs 0 to 5");
-    avr_raise_irq(avr_io_getirq(avr, AVR_IOCTL_ADC_GETIRQ, ADC_IRQ_ADC0 + input), (uint32_t)lround(volts * 1000));
 }
