@@ -22,9 +22,13 @@ compared with a physical board: "real" below means the datasheet.
 | 12 | Pins 0 and 1 follow the serial port, and pin 0 can wake the chip | they did not move | `src/UnoUart.cpp`, `src/UnoSerial.cpp` |
 | 13 | UART framing, parity and overrun errors | input never lost, no errors | `src/UnoUart.cpp` |
 | 14 | SPI on pins 10 to 13, collisions, slave, losing the bus | whole bytes, no pins | `src/UnoSpi.cpp` |
-| 15 | TWI start and address take 1 and 9 bits, and stop 1 | instant | `patches/simavr-twi.patch` |
+| 15 | TWI start and address take 1 and 9 bits, and stop 1 | instant | `src/UnoTwi.cpp` |
 | 16 | Interrupt response of 4 cycles, 8 from sleep | 0 | `patches/simavr-interrupts.patch`, `src/UnoSleep.cpp` |
 | 17 | A top set below a phase correct counter: it goes on up | it turned round at once | `src/UnoTimers.cpp` |
+| 18 | TWI on A4 and A5: slave, general call, arbitration, clock stretching | whole bytes, no pins, master only | `src/UnoTwi.cpp` |
+| 19 | UART synchronous and SPI master modes, XCK on pin 4 | missing | `src/UnoUart.cpp` |
+| 20 | The computer reads pin 1 at its own rate, and sends without waiting | got the byte of the chip | `src/UnoSerial.cpp`, `setSerialRate()` |
+| 21 | Loads, stores, `SBI` and `CBI` reach a register in their second cycle | in the first | `patches/simavr-core.patch` |
 
 Found while fixing them, and fixed too:
 
@@ -74,15 +78,14 @@ watchdog restart; pin-change interrupt; input capture; TWI with no device.
   Which byte is lost is a deduction: the one in the shift register.
 - When the first bit starts after a write to `UDR0` or `SPDR` is not said: here at once.
 
-## Still different
+## Choices left to the caller
 
-- Pins 18 and 19 (A4 and A5) do not move with the TWI, which works by whole
-  bytes: a device is reached through `chip()`. General calls and arbitration are missing.
-- The synchronous and SPI master modes of the UART are missing.
-- `onSerial()` gives the byte that the program sent, whatever `setSerialRate()` says.
-- An instruction reads and writes registers when it starts, not in its second
-  cycle: a time taken from an interrupt can be 1 cycle short.
-- `sendSerial()` waits for the program to switch the port on; a computer does not.
+- Without `setSerialRate()` the other end of the serial port uses the rate of the
+  program, and `sendSerial()` waits for the program to switch the port on. With a
+  rate it is a computer: it neither follows the program nor waits.
+- A device on the I2C bus is wired to pins 18 and 19, where it sees and moves
+  each bit, or speaks to `chip()` by simavr's messages (`TWI_IRQ_OUTPUT`,
+  `TWI_IRQ_INPUT`), answering at once. By messages it can only be a slave.
 
 ## Cannot be exact
 

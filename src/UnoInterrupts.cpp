@@ -5,7 +5,7 @@
 #include <sim_io.h>
 
 // The numbers of the vectors, and the bits of EECR
-static constexpr int EE_READY = 22, TWI = 24;
+static constexpr int EE_READY = 22, TWI = 24; // the TWI has its own
 static constexpr avr_io_addr_t EECR = 0x3F;
 static constexpr uint8_t EEPE = 1 << 1, EERIE = 1 << 3;
 
@@ -22,7 +22,7 @@ void UnoInterrupts::attach(avr_t *chip)
             avr_irq_register_notify(vector->irq + AVR_INT_IRQ_PENDING, onEepromServed, this);
             continue;
         }
-        if (vector->vector == TWI) twi.attach(chip, vector);
+        if (vector->vector == TWI) continue;
         all.push_back({chip, vector});
         avr_irq_register_notify(enable, onEnable, &all.back());
     }

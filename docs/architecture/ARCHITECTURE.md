@@ -25,18 +25,19 @@ flowchart TD
     lib -->|checks the file| hex[HexFile]
     lib -->|delegates| parts[UnoPins, UnoSerial, UnoEvents, UnoSleep, UnoClocks, UnoAdcTriggers, UnoInterrupts, UnoMeasurements]
     lib -->|runs| sim[simavr static library, patched]
-    sim -->|avr_timer_init, avr_uart_init, avr_spi_init| own[UnoTimers, UnoUart, UnoSpi]
+    sim -->|avr_timer_init, avr_uart_init, avr_spi_init, avr_twi_init| own[UnoTimers, UnoUart, UnoSpi, UnoTwi]
     parts -->|stop and resume| own
     parts -->|IRQs, timers, registers| sim
     sketch[tests/sketch] -->|firmware.hex| t
 ```
 
-- **UnoTimers**, **UnoUart** and **UnoSpi** (`src/`) are the models of the timers, the
-  serial port and the SPI. They take the place of simavr's `avr_timer.c`, `avr_uart.c` and
-  `avr_spi.c`, and are compiled into the simavr library, which calls them. The last two
-  work bit by bit on the pins. `UnoParts` is what they share.
+- **UnoTimers**, **UnoUart**, **UnoSpi** and **UnoTwi** (`src/`) are the models of the
+  timers, the serial port, the SPI and the TWI. They take the place of simavr's
+  `avr_timer.c`, `avr_uart.c`, `avr_spi.c` and `avr_twi.c`, and are compiled into the
+  simavr library, which calls them. The last three work bit by bit on the pins.
+  `UnoParts` is what they share.
 - **patches/** corrects simavr's ADC, comparator, EEPROM, external interrupts, flash
-  reads, interrupt response, ports and TWI.
+  reads, interrupt response, ports, and the cycle in which loads and stores happen.
   `cmake/PatchSimavr.cmake` applies them when CMake fetches simavr.
 - **uno_emulator** is the library. `UnoEmulator` (`src/UnoEmulator.h`) is its
   interface: it loads the program, runs it, handles restarts and faults, and
@@ -49,7 +50,7 @@ flowchart TD
   - `UnoInterrupts`: interrupts enabled with their flag already up, and those that repeat.
   - `UnoClock`: cycles to seconds and back, with the error of the clock.
   - `UnoSerial`: the USB chip at the other end of the serial port. It puts what is sent
-    on pin 0 through `UnoPins`, bit by bit.
+    on pin 0 through `UnoPins`, bit by bit, and reads pin 1.
   - `UnoEvents`: calls at a given time.
   - `UnoMeasurements`: untouched RAM and time with interrupts off.
   - `HexFile`: reads Intel HEX, and refuses a file that is not whole.

@@ -350,6 +350,105 @@ static void latency()
     EIMSK = 0;
 }
 
+// The test is the master: it writes to 0x33, reads from it and calls all.
+static void twiSlave()
+{
+    TWAR = 0x33 << 1 | _BV(TWGCE);
+    TWCR = _BV(TWEA) | _BV(TWEN);
+    mark("MASTER");
+    uint8_t statuses[8] = {0}, got = 0, count = 0;
+    const unsigned long start = millis();
+    while (count < 8 && millis() - start < 30)
+    {
+        if (!(TWCR & _BV(TWINT))) continue;
+        const uint8_t status = TWSR & 0xF8;
+        statuses[count++] = status;
+        if (status == 0x80 || status == 0x90) got += TWDR;
+        if (status == 0xA8) TWDR = 0x5A;
+        TWCR = _BV(TWINT) | _BV(TWEA) | _BV(TWEN);
+    }
+    delay(2);
+    TWCR = 0;
+    char name[] = "twi_slave_1";
+    for (uint8_t i = 0; i < 8; i++, name[10]++) report(name, statuses[i]);
+    report("twi_slave_got", got);
+
+    // Another one holds SDA low while this one sends a 1.
+    TWCR = _BV(TWINT) | _BV(TWSTA) | _BV(TWEN);
+    while (!(TWCR & _BV(TWINT))) {}
+    mark("FIGHT");
+    delay(2);
+    TWDR = 0xA0;
+    TWCR = _BV(TWINT) | _BV(TWEN);
+    delay(2);
+    report("twi_arbitration_lost", TWCR & _BV(TWINT) ? TWSR & 0xF8 : -1);
+    TWCR = _BV(TWINT) | _BV(TWEN);
+    delay(5);
+    TWCR = 0;
+}
+
+static uint8_t exchange(uint8_t data, uint16_t *cycles)
+{
+    cli();
+    TCNT1 = 0;
+    UDR0 = data;
+    while (!(UCSR0A & _BV(RXC0))) {}
+    const uint16_t took = TCNT1;
+    sei();
+    if (cycles) *cycles = took;
+    return UDR0;
+}
+
+// The synchronous modes, with XCK on pin 4. Pin 1 is wired to pin 0.
+static void uartModes()
+{
+    mark("UARTLOOP");
+    delay(2);
+    Serial.end();
+    TCCR1A = 0;
+    TCCR1B = 1;
+    DDRD |= _BV(4);
+    uint16_t spiCycles, syncCycles;
+
+    UBRR0 = 0;
+    UCSR0C = _BV(UMSEL01) | _BV(UMSEL00);
+    UCSR0B = _BV(RXEN0) | _BV(TXEN0);
+    UBRR0 = 7;
+    const uint8_t spi = exchange(0xC3, &spiCycles);
+    UCSR0B = 0;
+
+    UCSR0C = _BV(UMSEL00) | _BV(UCSZ01) | _BV(UCSZ00);
+    UCSR0B = _BV(RXEN0) | _BV(TXEN0);
+    delayMicroseconds(20);
+    const uint8_t sync = exchange(0x5B, &syncCycles);
+    delayMicroseconds(20);
+    UCSR0B = 0;
+
+    Serial.begin(115200);
+    delay(1);
+    Serial.println();
+    mark("XCK");
+    Serial.end();
+    DDRD &= ~_BV(4);
+    UCSR0C = _BV(UMSEL00) | _BV(UCSZ01) | _BV(UCSZ00);
+    UCSR0B = _BV(RXEN0) | _BV(TXEN0);
+    delay(3);
+    while (UCSR0A & _BV(RXC0)) UDR0;
+    const uint8_t slave = exchange(0x96, 0);
+    delayMicroseconds(100);
+    UCSR0B = 0;
+
+    Serial.begin(115200);
+    delay(1);
+    Serial.println();
+    mark("UARTEND");
+    report("uart_spi_cycles", spiCycles);
+    report("uart_spi_byte", spi);
+    report("uart_sync_cycles", syncCycles);
+    report("uart_sync_byte", sync);
+    report("uart_sync_slave_byte", slave);
+}
+
 void setup()
 {
     Serial.begin(115200);
@@ -426,6 +525,8 @@ void setup()
     spi();
     triggers();
     latency();
+    twiSlave();
+    uartModes();
     TCCR1A = _BV(WGM10);
     TCCR1B = _BV(CS11) | _BV(CS10);
     TCNT1 = 0;

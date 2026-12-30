@@ -74,18 +74,37 @@ static const Expected EXPECTED[] = {
     {"adc_by_pin_2", 1, 1, false},
     {"adc_stopped_by_prr", 1, 1, false},
     {"adc_goes_on", 1, 1, false},
-    // 1 of the match, up to 1 of the NOP, 4, JMP 3, PUSH 2 and up to 2 of LDS
-    {"interrupt_response", 10, 13, false},
+    // 1 of the match, up to 1 of the NOP, 4, JMP 3, PUSH 2 and LDS 2
+    {"interrupt_response", 11, 14, false},
     {"top_below_the_counter", 1, 1, false},
     {"late_enable_interrupts", 1, 1, false},
     {"eeprom_ready_interrupts", 3, 3, false},
     {"pulse_in_us", 498, 502, false},
-    {"twi_address_us", 110, 150, false},
+    {"twi_address_us", 110, 160, false}, // Wire polls for the stop each 10 us
     // 29 bits of 10 us, and the loop of Wire that waits
     {"twi_two_bytes_us", 290, 340, false},
     {"twi_error", 0, 0, false},
     {"twi_read_us", 290, 340, false},
     {"twi_device", 1121, 1121, false},
+    // The test is the other master of the bus.
+    {"twi_slave_1", 0x60, 0x60, false},
+    {"twi_slave_2", 0x80, 0x80, false},
+    {"twi_slave_3", 0xA0, 0xA0, false},
+    {"twi_slave_4", 0xA8, 0xA8, false},
+    {"twi_slave_5", 0xC0, 0xC0, false},
+    {"twi_slave_6", 0x70, 0x70, false},
+    {"twi_slave_7", 0x90, 0x90, false},
+    {"twi_slave_8", 0xA0, 0xA0, false},
+    {"twi_slave_got", 0xB6, 0xB6, false},
+    {"twi_slave_acks", 5, 5, false},
+    {"twi_slave_sent", 0x5A, 0x5A, false},
+    {"twi_arbitration_lost", 0x38, 0x38, false},
+    // Pin 1 wired to pin 0, at 1 Mbit/s
+    {"uart_spi_cycles", 128, 142, false},
+    {"uart_spi_byte", 0xC3, 0xC3, false},
+    {"uart_sync_cycles", 150, 200, false},
+    {"uart_sync_byte", 0x5B, 0x5B, false},
+    {"uart_sync_slave_byte", 0x96, 0x96, false},
     {"woken_by_edge", 1, 1, false},
     {"on_pin_repeated_calls", 0, 0, false},
     // PWM of analogWrite(pin, 64): the rate, and the share of the time high as
@@ -151,6 +170,39 @@ struct Device
     }
 };
 
+// The test as a master of the I2C bus, on pins 18 (SDA) and 19 (SCL): a list of
+// moves, one each 5 us. Both lines are open drain, and it waits for SCL to rise.
+struct Master
+{
+    UnoEmulator *board;
+    std::string moves; // D d: SDA released or low; C c: SCL; s: reads SDA
+    std::string read;
+    size_t next = 0;
+
+    void start() { moves += "DCdc"; }
+    void stop() { moves += "dCD"; }
+    void bit(bool one) { moves += one ? "DCc" : "dCc"; }
+    void write(int byte)
+    {
+        for (int i = 7; i >= 0; i--) bit((byte >> i) & 1);
+        moves += "DCsc"; // the acknowledge
+    }
+    void receive()
+    {
+        for (int i = 0; i < 8; i++) moves += "DCsc";
+        bit(true); // no more
+    }
+    double step(double now)
+    {
+        if (next && moves[next - 1] == 'C' && !board->pin(19)) return now + 0.000005;
+        if (next == moves.size()) return -1;
+        const char move = moves[next++];
+        if (move == 's') read += board->pin(18) ? '1' : '0';
+        else board->setPin(move == 'D' || move == 'd' ? 18 : 19, move == 'D' || move == 'C');
+        return now + 0.000005;
+    }
+};
+
 int main(int argc, char **argv)
 {
     if (argc != 2) return 2;
@@ -197,6 +249,12 @@ int main(int argc, char **argv)
     // What the sketch asks to be wired.
     bool looped = false, pulses = false;
     board.onPin(11, [&](bool high) { if (looped) board.setPin(12, high); });
+    bool serialLooped = false, clocking = false;
+    board.onPin(1, [&](bool high) { if (serialLooped) board.setPin(0, high); });
+    Master master = {&board, {}, {}};
+    master.start(), master.write(0x66), master.write(0xA5), master.stop();
+    master.start(), master.write(0x67), master.receive(), master.stop();
+    master.start(), master.write(0x00), master.write(0x11), master.stop();
     int clocks = 0, slaveSent = 0;
     const UnoEmulator::Event asMaster = [&](double now) {
         const int bit = clocks / 2;
@@ -263,6 +321,25 @@ int main(int argc, char **argv)
             });
         }
         else if (line == "PULSEEND") pulses = false;
+        else if (line == "MASTER")
+            soon(0.001, [&] { board.at(board.seconds(), [&](double now) { return master.step(now); }); });
+        else if (line == "FIGHT")
+        {
+            soon(0.001, [&] { board.setPin(18, false); });
+            soon(0.006, [&] { board.setPin(18, true); });
+        }
+        else if (line == "UARTLOOP") serialLooped = true, board.setPin(0, board.pin(1));
+        else if (line == "XCK")
+        {
+            clocking = true;
+            soon(0.001, [&] {
+                board.at(board.seconds(), [&](double now) {
+                    board.setPin(4, !board.pin(4));
+                    return clocking ? now + 0.000005 : -1;
+                });
+            });
+        }
+        else if (line == "UARTEND") serialLooped = clocking = false;
         else if (line == "WDT") hung = board.seconds();
         else if (line == "DONE") done = true;
         line.clear();
@@ -272,6 +349,14 @@ int main(int argc, char **argv)
     });
 
     while (!done && board.seconds() < 20 && board.runUntil(board.seconds() + 0.1)) {}
+
+    // What the master read: 2 answers, the answer to the read, its byte, 2 more.
+    if (master.read.size() == 13)
+    {
+        seen["twi_slave_acks"] = 0;
+        for (int i : {0, 1, 2, 11, 12}) seen["twi_slave_acks"] += master.read[i] == '0';
+        seen["twi_slave_sent"] = std::stoi(master.read.substr(3, 8), nullptr, 2);
+    }
 
     int failures = 0, known = 0;
     for (const Expected &expected : EXPECTED)

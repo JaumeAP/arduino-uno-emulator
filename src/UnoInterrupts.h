@@ -6,11 +6,9 @@
 
 #include <sim_avr.h>
 
-#include "UnoParts.h"
-
 // What simavr leaves out of the interrupts of its own parts: one that is enabled
-// with its flag already up comes at once, and those of the TWI and of the EEPROM
-// come again and again until their cause goes.
+// with its flag already up comes at once, and that of the EEPROM comes again and
+// again until its cause goes.
 class UnoInterrupts
 {
 public:
@@ -33,6 +31,5 @@ private:
     void eepromReady();
 
     std::list<Enabled> all;
-    LastingInterrupt twi = {};
     Enabled eeprom = {};
 };

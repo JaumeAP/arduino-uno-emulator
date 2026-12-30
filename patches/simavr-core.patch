@@ -1,0 +1,221 @@
+diff --git a/simavr/sim/sim_core.c b/simavr/sim/sim_core.c
+index fbc6bbe..b2b9612 100644
+--- a/simavr/sim/sim_core.c
++++ b/simavr/sim/sim_core.c
+@@ -394,6 +394,42 @@ static inline uint8_t _avr_get_ram(avr_t * avr, uint16_t addr)
+ /*
+  * Stack push accessors.
+  */
++/*
++ * The loads, the stores, SBI and CBI take 2 cycles, and reach the registers of
++ * the parts of the chip in the second one.
++ */
++static inline uint8_t _avr_load(avr_t * avr, uint16_t addr)
++{
++	if (addr <= 31 || addr > avr->ioend)
++		return _avr_get_ram(avr, addr);
++	avr->cycle++;
++	avr_cycle_timer_process(avr);
++	uint8_t v = _avr_get_ram(avr, addr);
++	avr->cycle--;
++	return v;
++}
++
++static inline void _avr_store(avr_t * avr, uint16_t addr, uint8_t v)
++{
++	if (addr <= 31 || addr > avr->ioend) {
++		_avr_set_ram(avr, addr, v);
++		return;
++	}
++	avr->cycle++;
++	avr_cycle_timer_process(avr);
++	_avr_set_ram(avr, addr, v);
++	avr->cycle--;
++}
++
++static inline int _avr_bit_write(avr_t * avr, uint8_t io, uint8_t bit, uint8_t v)
++{
++	avr->cycle++;
++	avr_cycle_timer_process(avr);
++	int done = avr->bit_io[io].c(avr, bit, v, avr->bit_io[io].param);
++	avr->cycle--;
++	return done;
++}
++
+ static inline void _avr_push8(avr_t * avr, uint16_t v)
+ {
+ 	uint16_t sp = _avr_sp_get(avr);
+@@ -1048,11 +1084,11 @@ run_one_again:
+ 					if (opcode & 0x0200) {
+ 						STATE("st (Z+%d[%04x]), %s[%02x]  \t%s\n",
+ 						      q, v+q, AVR_REGNAME(d), avr->data[d], DAS(v + q));
+-						_avr_set_ram(avr, v+q, avr->data[d]);
++						_avr_store(avr, v+q, avr->data[d]);
+ 					} else {
+ 						STATE("ld %s, (Z+%d[%04x])=[%02x]  \t%s\n",
+ 						      AVR_REGNAME(d), q, v+q, avr->data[v+q], DAS(v + q));
+-						_avr_set_r(avr, d, _avr_get_ram(avr, v+q));
++						_avr_set_r(avr, d, _avr_load(avr, v+q));
+ 					}
+ 					cycle += 1; // 2 cycles, 3 for tinyavr
+ 				}	break;
+@@ -1063,11 +1099,11 @@ run_one_again:
+ 					if (opcode & 0x0200) {
+ 						STATE("st (Y+%d[%04x]), %s[%02x]  \t%s\n",
+ 						      q, v+q, AVR_REGNAME(d), avr->data[d], DAS(v + q));
+-						_avr_set_ram(avr, v+q, avr->data[d]);
++						_avr_store(avr, v+q, avr->data[d]);
+ 					} else {
+ 						STATE("ld %s, (Y+%d[%04x])=[%02x]  \t%s\n",
+ 						      AVR_REGNAME(d), q, v+q, avr->data[d+q], DAS(v + q));
+-						_avr_set_r(avr, d, _avr_get_ram(avr, v+q));
++						_avr_set_r(avr, d, _avr_load(avr, v+q));
+ 					}
+ 					cycle += 1; // 2 cycles, 3 for tinyavr
+ 				}	break;
+@@ -1144,7 +1180,7 @@ run_one_again:
+ 					uint16_t z = avr->data[R_ZL] | (avr->data[R_ZH] << 8);
+ 					STATE("lpm %s, (Z[%04x]) \t%s\n",
+ 					      AVR_REGNAME(0), z, FAS(z));
+-					uint8_t v = avr->flash[z];
++					uint8_t v = avr->flash[z & avr->flashend]; // it wraps
+ 					avr_ioctl(avr, AVR_IOCTL_FLASH_LPM, &v);
+ 					_avr_set_r(avr, 0, v);
+ 					cycle += 2; // 3 cycles
+@@ -1161,7 +1197,7 @@ run_one_again:
+ 					STATE("elpm %s, (Z[%02x:%04x] \t%s)\n",
+ 					      AVR_REGNAME(0), z >> 16,
+ 					      z & 0xffff, FAS(z));
+-					uint8_t v = avr->flash[z];
++					uint8_t v = avr->flash[z & avr->flashend]; // it wraps
+ 					avr_ioctl(avr, AVR_IOCTL_FLASH_LPM, &v);
+ 					_avr_set_r(avr, 0, v);
+ 					cycle += 2; // 3 cycles
+@@ -1174,7 +1210,7 @@ run_one_again:
+ 							new_pc += 2;
+ 							STATE("lds %s[%02x], 0x%04x\t\t%s\n",
+ 							      AVR_REGNAME(d), avr->data[d], x, DAS(x));
+-							_avr_set_r(avr, d, _avr_get_ram(avr, x));
++							_avr_set_r(avr, d, _avr_load(avr, x));
+ 							cycle++; // 2 cycles
+ 						}	break;
+ 						case 0x9005:
+@@ -1184,7 +1220,7 @@ run_one_again:
+ 							int op = opcode & 1;
+ 							STATE("lpm %s, (Z[%04x]%s)\t\t%s\n",
+ 							      AVR_REGNAME(d), z, op ? "+" : "", FAS(z));
+-							uint8_t v = avr->flash[z];
++							uint8_t v = avr->flash[z & avr->flashend]; // it wraps
+ 							avr_ioctl(avr, AVR_IOCTL_FLASH_LPM, &v);
+ 							_avr_set_r(avr, d, v);
+ 							if (op) {
+@@ -1207,7 +1243,7 @@ run_one_again:
+ 							int op = opcode & 1;
+ 							STATE("elpm %s, (Z[%02x:%04x]%s)\t\t%s\n",
+ 							      AVR_REGNAME(d), z >> 16, z & 0xffff, op ? "+" : "", FAS(z));
+-							uint8_t v = avr->flash[z];
++							uint8_t v = avr->flash[z & avr->flashend]; // it wraps
+ 							avr_ioctl(avr, AVR_IOCTL_FLASH_LPM, &v);
+ 							_avr_set_r(avr, d, v);
+ 							if (op) {
+@@ -1236,7 +1272,7 @@ run_one_again:
+ 							      op == 2 ? "--" : "", x, op == 1 ? "++" : "", DAS(x));
+ 							cycle++; // 2 cycles (1 for tinyavr, except with inc/dec 2)
+ 							if (op == 2) x--;
+-							uint8_t vd = _avr_get_ram(avr, x);
++							uint8_t vd = _avr_load(avr, x);
+ 							if (op == 1) x++;
+ 							_avr_set_r16le_hl(avr, R_XL, x);
+ 							_avr_set_r(avr, d, vd);
+@@ -1252,7 +1288,7 @@ run_one_again:
+ 							      AVR_REGNAME(d), vd, DAS(x));
+ 							cycle++; // 2 cycles, except tinyavr
+ 							if (op == 2) x--;
+-							_avr_set_ram(avr, x, vd);
++							_avr_store(avr, x, vd);
+ 							if (op == 1) x++;
+ 							_avr_set_r16le_hl(avr, R_XL, x);
+ 						}	break;
+@@ -1267,7 +1303,7 @@ run_one_again:
+ 							      DAS(y));
+ 							cycle++; // 2 cycles, except tinyavr
+ 							if (op == 2) y--;
+-							uint8_t vd = _avr_get_ram(avr, y);
++							uint8_t vd = _avr_load(avr, y);
+ 							if (op == 1) y++;
+ 							_avr_set_r16le_hl(avr, R_YL, y);
+ 							_avr_set_r(avr, d, vd);
+@@ -1282,7 +1318,7 @@ run_one_again:
+ 							      AVR_REGNAME(d), vd, DAS(y));
+ 							cycle++;
+ 							if (op == 2) y--;
+-							_avr_set_ram(avr, y, vd);
++							_avr_store(avr, y, vd);
+ 							if (op == 1) y++;
+ 							_avr_set_r16le_hl(avr, R_YL, y);
+ 						}	break;
+@@ -1293,7 +1329,7 @@ run_one_again:
+ 							STATE("sts 0x%04x, %s[%02x]\t\t%s\n",
+ 							      x, AVR_REGNAME(d), vd, DAS(x));
+ 							cycle++;
+-							_avr_set_ram(avr, x, vd);
++							_avr_store(avr, x, vd);
+ 						}	break;
+ 						case 0x9001:
+ 						case 0x9002: {	// LD -- Load Indirect from Data using Z -- 1001 000d dddd 00oo
+@@ -1304,7 +1340,7 @@ run_one_again:
+ 							      op == 2 ? "--" : "", z, op == 1 ? "++" : "", DAS(z));
+ 							cycle++;; // 2 cycles, except tinyavr
+ 							if (op == 2) z--;
+-							uint8_t vd = _avr_get_ram(avr, z);
++							uint8_t vd = _avr_load(avr, z);
+ 							if (op == 1) z++;
+ 							_avr_set_r16le_hl(avr, R_ZL, z);
+ 							_avr_set_r(avr, d, vd);
+@@ -1319,7 +1355,7 @@ run_one_again:
+ 							      AVR_REGNAME(d), vd, DAS(z));
+ 							cycle++; // 2 cycles, except tinyavr
+ 							if (op == 2) z--;
+-							_avr_set_ram(avr, z, vd);
++							_avr_store(avr, z, vd);
+ 							if (op == 1) z++;
+ 							_avr_set_r16le_hl(avr, R_ZL, z);
+ 						}	break;
+@@ -1457,15 +1493,15 @@ run_one_again:
+ 												// Not read-modify-write, but magic! Also SBI.
+ 									get_io5_b3bit(opcode);
+ 									if (avr->bit_io[io].c &&
+-										avr->bit_io[io].c(avr, bit, 0, avr->bit_io[io].param)) {
++										_avr_bit_write(avr, io, bit, 0)) {
+ 										STATE("cbi %s[%04x], bit %d special\n", AVR_REGNAME(io), avr->data[io], bit);
+ 									} else {
+ 										uint8_t res;
+ 
+ 										io += 32;
+-										res = _avr_get_ram(avr, io) & ~(1 << bit);
++										res = _avr_load(avr, io) & ~(1 << bit);
+ 										STATE("cbi %s[%04x], 0x%02x = %02x\n", AVR_REGNAME(io), avr->data[io], 1 << bit, res);
+-										_avr_set_ram(avr, io, res);
++										_avr_store(avr, io, res);
+ 									}
+ 									}
+ 									cycle++;
+@@ -1485,15 +1521,15 @@ run_one_again:
+ 								case 0x9a00: {	// SBI -- Set Bit in I/O Register -- 1001 1010 AAAA Abbb
+ 									get_io5_b3bit(opcode);
+ 									if (avr->bit_io[io].c &&
+-										avr->bit_io[io].c(avr, bit, 1, avr->bit_io[io].param)) {
++										_avr_bit_write(avr, io, bit, 1)) {
+ 										STATE("sbi %s[%04x], bit %d special\n", AVR_REGNAME(io), avr->data[io], bit);
+ 									} else {
+ 										uint8_t res;
+ 
+ 										io += 32;
+-										res = _avr_get_ram(avr, io) | (1 << bit);
++										res = _avr_load(avr, io) | (1 << bit);
+ 										STATE("sbi %s[%04x], 0x%02x = %02x\n", AVR_REGNAME(io), avr->data[io], 1 << bit, res);
+-										_avr_set_ram(avr, io, res);
++										_avr_store(avr, io, res);
+ 									}
+ 									}
+ 									cycle++;

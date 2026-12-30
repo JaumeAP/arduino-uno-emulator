@@ -320,6 +320,22 @@ int main(int argc, char **argv)
     board.runUntil(board.seconds() + 0.6);
     check((answer = ask("r")) == "8\r\n", "the watchdog resets a chip asleep for good", answer);
 
+    // With a rate of its own the other end is a computer: it does not wait for
+    // the program to listen.
+    {
+        UnoEmulator early(argv[1]), late(argv[1]);
+        std::string fromEarly, fromLate;
+        early.onSerial([&](uint8_t byte) { fromEarly += (char)byte; });
+        late.onSerial([&](uint8_t byte) { fromLate += (char)byte; });
+        early.setSerialRate(115200);
+        early.sendSerial("p");
+        late.sendSerial("p");
+        early.runUntil(0.05);
+        late.runUntil(0.05);
+        check(fromEarly == "ready\r\n", "what comes before the program listens is lost", fromEarly);
+        check(fromLate == "ready\r\n1\r\n", "without a rate it waits", fromLate);
+    }
+
     bootloader(argv[1], argv[2]);
     serialPins(argv[1]);
 
