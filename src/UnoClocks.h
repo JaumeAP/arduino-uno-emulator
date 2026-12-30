@@ -9,15 +9,17 @@
 
 #include <sim_avr.h>
 
-// The clocks of the parts of the chip other than the timers, which a sleep mode
-// or the register PRR stops: a part without its clock stays as it was, and goes
-// on from there. PRR also closes the registers of the part, those of the timers
-// too, as the datasheet says.
+// The clocks of the parts of the chip, which a sleep mode or the register PRR
+// stops: a part without its clock stays as it was, and goes on from there. PRR
+// also closes the registers of the part, as the datasheet says. The timers look
+// at PRR themselves.
 class UnoClocks
 {
 public:
     enum Part
     {
+        TIMERS, // 0 and 1
+        TIMER2,
         UART,
         SPI,
         TWI,

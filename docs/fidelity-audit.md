@@ -57,8 +57,7 @@ The bootloader is not in this repository: without `loadBootloader()` the program
 starts at once, and sees in `MCUSR` a cause that Optiboot would have cleared.
 
 `tests/conformance` checks the first table and `tests/uno_test.cpp` the second;
-`ctest` runs both. A difference found later goes in `conformance_test.cpp` as
-known, which does not fail the test until it starts to match.
+`ctest` runs both.
 
 ## Matched from the start
 

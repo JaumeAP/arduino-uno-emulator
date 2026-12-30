@@ -6,11 +6,9 @@
 
 #include <sim_io.h>
 
-#include "UnoTimers.h"
+#include "Atmega328p.h"
 
-// ATmega328P data space
-static constexpr avr_io_addr_t SMCR = 0x53, WDTCSR = 0x60, ADCSRA = 0x7A;
-static constexpr uint8_t SE = 1 << 0, WDE = 1 << 3, ADIF = 1 << 4, ADSC = 1 << 6, ADEN = 1 << 7;
+using namespace m328p;
 
 enum SleepMode
 {
@@ -33,50 +31,55 @@ void passTime(avr_t *avr, avr_cycle_count_t limit)
     avr_cycle_timer_process(avr);
 }
 
-void UnoSleep::restart()
-{
-    asleep = stopped = waking = false;
-}
+void UnoSleep::restart() { state = State::AWAKE; }
 
-bool UnoSleep::pass(avr_cycle_count_t limit)
+UnoSleep::Slept UnoSleep::pass(avr_cycle_count_t limit)
 {
-    if (!asleep)
+    // The watchdog resets the chip by taking the place of avr->run.
+    const avr_run_t run = avr->run;
+    if (state == State::AWAKE)
     {
         if (!(avr->data[SMCR] & SE))
         {
             avr->state = cpu_Running; // the instruction does nothing
-            return true;
+            return TO_RUN;
         }
-        if (!avr->sreg[S_I] && !(avr->data[WDTCSR] & WDE)) return false;
+        if (!avr->sreg[S_I] && !(avr->data[WDTCSR] & WDE)) return FOR_EVER;
         fallAsleep();
     }
 
     // Already woken from outside, between two runs: no time goes by first.
-    if (waking || avr->state != cpu_Running) passTime(avr, waking ? std::min(limit, awakeAt) : limit);
-    // With the interrupts off, one that comes does not wake the chip.
-    if (avr->state == cpu_Running && !waking && !avr->sreg[S_I]) avr->state = cpu_Sleeping;
-    if (avr->state == cpu_Running && !waking)
+    if (state == State::WAKING) passTime(avr, std::min(limit, awakeAt));
+    else if (avr->state != cpu_Running) passTime(avr, limit);
+    if (state == State::ASLEEP && avr->state == cpu_Running)
     {
-        const bool noCrystal = mode == POWER_DOWN || mode == POWER_SAVE;
-        const bool standby = mode == STANDBY || mode == EXTENDED_STANDBY;
-        waking = true;
-        awakeAt = avr->cycle + (noCrystal ? CRYSTAL_START : standby ? STANDBY_START : 0);
+        // With the interrupts off, one that comes does not wake the chip.
+        if (!avr->sreg[S_I]) avr->state = cpu_Sleeping;
+        else
+        {
+            const bool noCrystal = mode == POWER_DOWN || mode == POWER_SAVE;
+            const bool standby = mode == STANDBY || mode == EXTENDED_STANDBY;
+            state = State::WAKING;
+            awakeAt = avr->cycle + (noCrystal ? CRYSTAL_START : standby ? STANDBY_START : 0);
+        }
     }
-    if (!waking) return true;
-    avr->state = cpu_Sleeping;
-    if (avr->cycle >= awakeAt) wakeUp();
-    return true;
+    if (state == State::WAKING)
+    {
+        avr->state = cpu_Sleeping;
+        if (avr->cycle >= awakeAt) wakeUp();
+    }
+    return avr->run == run ? ASLEEP : TO_RUN;
 }
 
 void UnoSleep::fallAsleep()
 {
-    asleep = true;
+    state = State::ASLEEP;
     mode = (avr->data[SMCR] >> 1) & 7;
     if (mode == IDLE) return;
 
-    stopped = true;
+    clocks.stopAsleep(UnoClocks::TIMERS);
     // Timer2 goes on, to wake the chip, in power-save and extended standby.
-    stopTimers(avr, mode == POWER_SAVE || mode == EXTENDED_STANDBY);
+    if (mode != POWER_SAVE && mode != EXTENDED_STANDBY) clocks.stopAsleep(UnoClocks::TIMER2);
     const bool adcRuns = mode == ADC_NOISE_REDUCTION;
     for (UnoClocks::Part part : {UnoClocks::UART, UnoClocks::SPI, UnoClocks::TWI, UnoClocks::COMPARATOR})
         clocks.stopAsleep(part);
@@ -97,11 +100,7 @@ void UnoSleep::fallAsleep()
 
 void UnoSleep::wakeUp()
 {
-    if (stopped)
-    {
-        resumeTimers(avr);
-        clocks.wakeUp();
-    }
+    clocks.wakeUp();
     restart();
     avr->state = cpu_Running;
     // The interrupt comes before the next instruction, also when SEI was just

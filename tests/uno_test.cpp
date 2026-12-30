@@ -10,6 +10,8 @@
 #include <stdexcept>
 #include <string>
 
+#include <avr_uart.h>
+
 #include "UnoEmulator.h"
 
 static int failures = 0;
@@ -429,6 +431,66 @@ int main(int argc, char **argv)
         check(moves == 0, "a reset moves no wired pin", std::to_string(moves));
         fresh.setSupply(0);
         check(!fresh.pin(8), "a grounded pin is low without supply");
+    }
+
+    // The computer uses the format and the rate that the registers say.
+    {
+        UnoEmulator fresh(argv[1]);
+        fresh.runUntil(0.1);
+        fresh.write(0xC1, fresh.read(0xC1) | 0x04); // UCSZ02: nine bits
+        double fall = -1, rise = -1;
+        fresh.onPin(0, [&](bool high) {
+            if (high) rise = fresh.seconds();
+            else if (fall < 0) fall = fresh.seconds();
+        });
+        const double bit = 1 / fresh.baudRate();
+        fresh.sendSerial("A");
+        fresh.runUntil(0.11);
+        check(std::abs((rise - fall) / bit - 10) < 0.2, "a frame of nine bits", std::to_string((rise - fall) / bit));
+        const double asynchronous = fresh.baudRate();
+        fresh.write(0xC2, fresh.read(0xC2) | 0x40); // UMSEL00: synchronous
+        check(std::abs(fresh.baudRate() / asynchronous - 4) < 0.01, "the rate of the synchronous mode",
+              std::to_string(fresh.baudRate()));
+    }
+
+    // Bytes given whole, faster than they are read: DOR says that one was lost.
+    {
+        UnoEmulator fresh(argv[1]);
+        std::string text;
+        fresh.onSerial([&](uint8_t byte) { text += (char)byte; });
+        fresh.runUntil(0.1);
+        text.clear();
+        avr_irq_t *in = avr_io_getirq(fresh.chip(), AVR_IOCTL_UART_GETIRQ('0'), UART_IRQ_INPUT);
+        avr_raise_irq(in, 'l');
+        fresh.at(0.1002, [&](double) {
+            for (char byte : std::string("abcd")) avr_raise_irq(in, (uint8_t)byte);
+            return -1.0;
+        });
+        fresh.runUntil(0.2);
+        check(text == "a0b0d8\r\n", "a byte lost before being read raises DOR", text);
+    }
+
+    // An interrupt enabled with its flag up comes, also after a reset. The
+    // sketch has no routine for PCINT0, so it starts the program again.
+    {
+        UnoEmulator fresh(argv[1]);
+        const auto enable = [&] {
+            fresh.write(0x6B, 0x01); // pin 8
+            fresh.write(0x68, fresh.read(0x68) | 0x01);
+        };
+        fresh.setPin(8, false);
+        fresh.runUntil(0.1);
+        enable();
+        fresh.runUntil(0.2);
+        fresh.reset();
+        fresh.runUntil(0.4);
+        const int before = fresh.restarts();
+        fresh.write(0x6B, 0x01);
+        fresh.setPin(8, true);
+        enable();
+        fresh.runUntil(0.5);
+        check(fresh.restarts() == before + 1, "an interrupt enabled after a reset with its flag up comes",
+              std::to_string(fresh.restarts() - before));
     }
 
     bootloader(argv[1], argv[2]);

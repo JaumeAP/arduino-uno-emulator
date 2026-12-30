@@ -5,12 +5,12 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include <cstring>
 #include <limits>
 #include <stdexcept>
 
 #include <avr_acomp.h>
 #include <avr_adc.h>
+#include "UnoParts.h"
 
 static constexpr int PINS = 20, FIRST_ANALOG = 14, ANALOG_INPUTS = 6, SERIAL_INPUT = 0;
 static constexpr int COMPARATOR_PINS[2] = {6, 7}; // AIN0 and AIN1
@@ -20,12 +20,7 @@ UnoPins::UnoPins() { wired.fill(0); }
 void UnoPins::attach(avr_t *chip)
 {
     avr = chip;
-    for (avr_io_t *part = avr->io_port; part; part = part->next)
-        if (!strcmp(part->kind, "port"))
-        {
-            avr_ioport_t *port = (avr_ioport_t *)part;
-            ports[port->name == 'D' ? 0 : port->name == 'B' ? 1 : 2] = port;
-        }
+    ports = {portOf(avr, 'D'), portOf(avr, 'B'), portOf(avr, 'C')};
     avr_irq_register_notify(avr_io_getirq(avr, AVR_IOCTL_ADC_GETIRQ, ADC_IRQ_OUT_TRIGGER), onConversion, this);
 }
 

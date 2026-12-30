@@ -14,13 +14,16 @@
 
 #include <avr_twi.h>
 
+#include "Atmega328p.h"
+#include "TwiMessageSlave.h"
 #include "UnoParts.h"
 
-// The bits of TWCR, of TWAR and of PRR
+using namespace m328p;
+
+// The bits of TWCR and of TWAR
 static constexpr uint8_t TWIE = 1 << 0, TWEN = 1 << 2, TWWC = 1 << 3, TWSTO = 1 << 4, TWSTA = 1 << 5,
                          TWEA = 1 << 6, TWINT = 1 << 7;
-static constexpr uint8_t TWGCE = 1 << 0, PRTWI = 1 << 7;
-static constexpr avr_io_addr_t PRR = 0x64;
+static constexpr uint8_t TWGCE = 1 << 0;
 static constexpr int SDA = 4, SCL = 5; // of port C
 
 namespace
@@ -58,11 +61,6 @@ enum Status : uint8_t
     NO_STATE = 0xF8
 };
 
-enum Driver
-{
-    CHIP,
-    DEVICE // the one that speaks by messages
-};
 enum class Role
 {
     None,
@@ -85,8 +83,9 @@ struct Twi
     avr_twi_t *regs;
     avr_ioport_t *port;
     LastingInterrupt interrupt;
+    ClockStop power;
 
-    bool sdaPull[2], sclPull; // who holds a line low
+    bool sdaPull, sclPull;    // the lines that it holds low
     bool sda, scl;            // the lines, as last seen
     bool looking;             // a look at the lines is due
     bool busy;                // between a START and a STOP
@@ -104,9 +103,7 @@ struct Twi
     bool wantsStart, startAfterStop;
     Next next;
 
-    // The device by messages
-    bool deviceTalks, deviceAcks, deviceSends;
-    uint8_t deviceData, address;
+    TwiMessageSlave device;
 
     avr_t *avr() const { return io.avr; }
     uint8_t reg(avr_io_addr_t address) const { return avr()->data[address]; }
@@ -120,11 +117,12 @@ struct Twi
     avr_cycle_count_t half() const { return 7 + ((uint32_t)reg(regs->r_twbr) << (2 * (reg(regs->r_twsr) & 3))); }
 
     void connect();
-    void pullSda(Driver who, bool low);
+    void pullSda(bool low);
     void pullScl(bool low);
     void release();
     void reset();
 
+    void stopClock(const StopClock &request);
     void look();
     void started();
     void stopped();
@@ -136,11 +134,6 @@ struct Twi
     void resume();
     void putBit();
     void requestStart();
-
-    void tell(uint8_t message, uint8_t data) const
-    {
-        avr_raise_irq(io.irq + TWI_IRQ_OUTPUT, avr_twi_irq_msg(message, address, data));
-    }
 };
 
 // -------------------------
@@ -166,7 +159,7 @@ void Twi::connect()
 {
     if (on())
     {
-        drivePin(port, SDA, sdaPull[CHIP] || sdaPull[DEVICE]);
+        drivePin(port, SDA, sdaPull || device.pulls);
         drivePin(port, SCL, sclPull);
         return;
     }
@@ -177,9 +170,9 @@ void Twi::connect()
     }
 }
 
-void Twi::pullSda(Driver who, bool low)
+void Twi::pullSda(bool low)
 {
-    sdaPull[who] = low;
+    sdaPull = low;
     connect();
 }
 
@@ -192,6 +185,16 @@ void Twi::pullScl(bool low)
 // -------------------------
 // THE CLOCK OF THE MASTER
 // -------------------------
+
+avr_cycle_count_t onSecondHalf(avr_t *, avr_cycle_count_t when, void *param);
+avr_cycle_count_t onStart(avr_t *, avr_cycle_count_t when, void *param);
+avr_cycle_count_t onLowEnd(avr_t *, avr_cycle_count_t when, void *param);
+avr_cycle_count_t onHighEnd(avr_t *, avr_cycle_count_t when, void *param);
+
+void Twi::stopClock(const StopClock &request)
+{
+    if (!strcmp(request.kind, io.kind)) power.handle(&io, request, {onSecondHalf, onStart, onLowEnd, onHighEnd});
+}
 
 // These are stopped with the clock of the part, in a sleep mode.
 avr_cycle_count_t onLowEnd(avr_t *, avr_cycle_count_t, void *param)
@@ -215,7 +218,7 @@ avr_cycle_count_t onHighEnd(avr_t *avr, avr_cycle_count_t, void *param)
     {
     case Next::Bit: twi.pullScl(true); break;
     case Next::Stop:
-        twi.pullSda(CHIP, false);
+        twi.pullSda(false);
         twi.setControl(twi.control() & ~TWSTO);
         twi.master = false;
         twi.role = Role::None;
@@ -224,7 +227,7 @@ avr_cycle_count_t onHighEnd(avr_t *avr, avr_cycle_count_t, void *param)
         twi.startAfterStop = false;
         break;
     case Next::Restart:
-        twi.pullSda(CHIP, true);
+        twi.pullSda(true);
         avr_cycle_timer_register(avr, twi.half(), onSecondHalf, &twi);
         break;
     }
@@ -240,7 +243,7 @@ avr_cycle_count_t onStart(avr_t *avr, avr_cycle_count_t when, void *param)
     twi.wantsStart = false;
     twi.master = true;
     twi.next = Next::Bit;
-    twi.pullSda(CHIP, true);
+    twi.pullSda(true);
     avr_cycle_timer_register(avr, twi.half(), onSecondHalf, &twi);
     return 0;
 }
@@ -258,7 +261,7 @@ void Twi::requestStart()
 // Not stopped by a sleep mode: an address wakes the chip.
 avr_cycle_count_t onLook(avr_t *, avr_cycle_count_t, void *param)
 {
-    Twi &twi = **(Twi **)param;
+    Twi &twi = *(Twi *)param;
     twi.looking = false;
     twi.look();
     return 0;
@@ -267,11 +270,10 @@ avr_cycle_count_t onLook(avr_t *, avr_cycle_count_t, void *param)
 // The lines are read a cycle after they move, when all pins have their level.
 void onLine(avr_irq_t *, uint32_t, void *param)
 {
-    Twi **handle = (Twi **)param;
-    Twi &twi = **handle;
+    Twi &twi = *(Twi *)param;
     if (twi.looking || !twi.on()) return;
     twi.looking = true;
-    avr_cycle_timer_register(twi.avr(), 1, onLook, handle);
+    avr_cycle_timer_register(twi.avr(), 1, onLook, &twi);
 }
 
 void Twi::look()
@@ -318,9 +320,8 @@ void Twi::stopped()
     }
     busy = false;
     if (role == Role::SlaveReceives) report(STOPPED_AS_SLAVE);
-    if (deviceTalks) tell(TWI_COND_STOP, 1);
-    deviceTalks = deviceAcks = deviceSends = false;
-    pullSda(DEVICE, false);
+    device.stopped();
+    connect();
     if (!master) role = Role::None;
     bits = 0;
 }
@@ -335,7 +336,7 @@ void Twi::rise()
         if (sends && !lost && !sda && (out & (0x80 >> bits)))
         {
             lost = true; // it goes on with the clock to the end of the byte
-            pullSda(CHIP, false);
+            pullSda(false);
         }
         bits++;
     }
@@ -375,15 +376,15 @@ void Twi::fall()
 void Twi::putBit()
 {
     const bool sends = role == Role::SlaveSends || (!lost && (role == Role::MasterSends || (master && isAddress)));
-    pullSda(CHIP, sends && bits < 8 && !(out & (0x80 >> bits)));
-    if (deviceSends) pullSda(DEVICE, bits < 8 && !(deviceData & (0x80 >> bits)));
+    device.putBit(bits);
+    pullSda(sends && bits < 8 && !(out & (0x80 >> bits)));
 }
 
 // The acknowledge comes next: who receives holds SDA low for it.
 void Twi::eighthBit()
 {
-    pullSda(CHIP, false);
-    pullSda(DEVICE, false);
+    device.pulls = false;
+    pullSda(false);
     if (isAddress)
     {
         const uint8_t own = reg(regs->r_twar), mask = reg(regs->r_twamr) >> 1;
@@ -393,38 +394,34 @@ void Twi::eighthBit()
         {
             general = call;
             role = shift & 1 ? Role::SlaveSends : Role::SlaveReceives;
-            pullSda(CHIP, true);
+            pullSda(true);
         }
         else if (master && !lost)
         {
-            address = shift;
-            deviceTalks = true;
-            deviceAcks = false;
-            tell(TWI_COND_START, 0);
-            pullSda(DEVICE, deviceAcks);
+            device.addressed(shift);
+            connect();
         }
         return;
     }
     if (role == Role::SlaveReceives || (role == Role::MasterReceives && !lost))
-        pullSda(CHIP, control() & TWEA);
-    if (role == Role::MasterSends && !lost && deviceTalks)
+        pullSda(control() & TWEA);
+    if (role == Role::MasterSends && !lost)
     {
-        deviceAcks = false;
-        tell(TWI_COND_WRITE, shift);
-        pullSda(DEVICE, deviceAcks);
+        device.written(shift);
+        connect();
     }
 }
 
 void Twi::byteDone()
 {
-    pullSda(CHIP, false);
-    pullSda(DEVICE, false);
+    device.pulls = false;
+    pullSda(false);
     const bool ack = acknowledged, address9 = isAddress;
     const uint8_t data = shift;
     bits = 0;
     shift = 0;
     isAddress = false;
-    deviceSends = false;
+    device.sends = false;
     if (lost) master = false;
 
     if (address9 && slave())
@@ -488,7 +485,7 @@ void Twi::report(uint8_t status)
     {
         master = false;
         role = Role::None;
-        sdaPull[CHIP] = sdaPull[DEVICE] = sclPull = false;
+        sdaPull = device.pulls = sclPull = false;
         connect();
     }
     else if (master || (slave() && status != STOPPED_AS_SLAVE))
@@ -507,24 +504,19 @@ void Twi::resume()
             next = Next::Stop;
             startAfterStop = value & TWSTA;
             role = Role::None;
-            pullSda(CHIP, true);
+            pullSda(true);
         }
         else if (value & TWSTA)
         {
             next = Next::Restart;
             role = Role::None;
-            pullSda(CHIP, false);
+            pullSda(false);
         }
         else
         {
             next = Next::Bit;
             out = reg(regs->r_twdr);
-            if (role == Role::MasterReceives && deviceTalks)
-            {
-                deviceData = 0xFF;
-                tell(value & TWEA ? TWI_COND_READ | TWI_COND_ACK : TWI_COND_READ, 0);
-                deviceSends = true;
-            }
+            if (role == Role::MasterReceives) device.read(value & TWEA);
             putBit();
         }
         avr_cycle_timer_register(avr(), half(), onLowEnd, this);
@@ -553,10 +545,10 @@ void Twi::release()
     avr_cycle_timer_cancel(avr(), onHighEnd, this);
     avr_cycle_timer_cancel(avr(), onSecondHalf, this);
     avr_cycle_timer_cancel(avr(), onStart, this);
-    master = lost = wantsStart = startAfterStop = deviceSends = false;
+    master = lost = wantsStart = startAfterStop = device.sends = false;
     role = Role::None;
     bits = 0;
-    sdaPull[CHIP] = sdaPull[DEVICE] = sclPull = false;
+    sdaPull = device.pulls = sclPull = false;
     connect();
 }
 
@@ -630,14 +622,7 @@ void onStatusWrite(avr_t *, avr_io_addr_t address, uint8_t value, void *param)
 }
 
 // The answers of the device by messages.
-void onMessage(avr_irq_t *, uint32_t value, void *param)
-{
-    Twi &twi = *(Twi *)param;
-    avr_twi_msg_irq_t message;
-    message.u.v = value;
-    if (message.u.twi.msg & TWI_COND_ACK) twi.deviceAcks = message.u.twi.data & 1;
-    if (message.u.twi.msg & TWI_COND_READ) twi.deviceData = message.u.twi.data;
-}
+void onMessage(avr_irq_t *, uint32_t value, void *param) { ((Twi *)param)->device.hear(value); }
 
 // -------------------------
 // THE PART OF THE CHIP
@@ -645,35 +630,23 @@ void onMessage(avr_irq_t *, uint32_t value, void *param)
 
 // The looks at the lines have a parameter of their own, so that a sleep mode
 // does not stop them with the rest.
-struct Part
-{
-    Twi twi; // first
-    Twi *handle;
-};
-
 void onReset(avr_io_t *io)
 {
-    Part &part = *(Part *)io;
-    Twi &twi = part.twi;
+    Twi &twi = *(Twi *)io;
     avr_t *avr = io->avr;
-    avr_cycle_timer_cancel(avr, onLook, &part.handle);
+    avr_cycle_timer_cancel(avr, onLook, &twi);
+    twi.power.restart();
     twi.port = portOf(avr, 'C');
     twi.looking = twi.busy = twi.master = twi.lost = false;
-    twi.deviceTalks = twi.deviceAcks = twi.deviceSends = false;
+    twi.device.reset();
     twi.release();
     twi.sda = twi.scl = true;
     avr->data[twi.regs->r_twsr] = NO_STATE;
     avr->data[twi.regs->r_twdr] = 0xFF;
     avr->data[twi.regs->r_twar] = 0xFE;
-    avr_irq_register_notify(twi.port->io.irq + SDA, onLine, &part.handle);
-    avr_irq_register_notify(twi.port->io.irq + SCL, onLine, &part.handle);
+    avr_irq_register_notify(twi.port->io.irq + SDA, onLine, &twi);
+    avr_irq_register_notify(twi.port->io.irq + SCL, onLine, &twi);
     avr_irq_register_notify(io->irq + TWI_IRQ_INPUT, onMessage, &twi);
-}
-
-int onRequest(avr_io_t *io, uint32_t request, void *param)
-{
-    if (request == RELEASE) ((Released *)param)->emplace_back((Part *)io);
-    return -1;
 }
 
 const char *const IRQ_NAMES[TWI_IRQ_COUNT] = {"8<input", "32>output", "8>status"};
@@ -691,18 +664,11 @@ extern "C" uint32_t avr_twi_irq_msg(uint8_t msg, uint8_t addr, uint8_t data)
 
 extern "C" void avr_twi_init(avr_t *avr, avr_twi_t *regs)
 {
-    Part *part = new Part();
-    Twi &twi = part->twi;
-    part->handle = &twi;
-    twi.io.kind = TWI_KIND;
-    twi.io.irq_names = const_cast<const char **>(IRQ_NAMES);
-    twi.io.reset = onReset;
-    twi.io.ioctl = onRequest;
+    Twi &twi = *makePart<Twi>(avr, TWI_KIND, IRQ_NAMES, AVR_IOCTL_TWI_GETIRQ(regs->name), TWI_IRQ_COUNT, onReset);
     twi.regs = regs;
-    avr_register_io(avr, &twi.io);
+    twi.device.out = twi.io.irq + TWI_IRQ_OUTPUT;
     avr_register_vector(avr, &regs->twi);
     twi.interrupt.attach(avr, &regs->twi);
-    avr_io_setirqs(&twi.io, AVR_IOCTL_TWI_GETIRQ(regs->name), TWI_IRQ_COUNT, nullptr);
 
     avr_register_io_write(avr, regs->r_twcr, onControlWrite, &twi);
     avr_register_io_write(avr, regs->r_twdr, onDataWrite, &twi);

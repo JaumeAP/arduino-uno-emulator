@@ -3,6 +3,7 @@
 #pragma once
 
 #include <list>
+#include <vector>
 
 #include <sim_avr.h>
 
@@ -17,6 +18,8 @@ public:
     UnoInterrupts &operator=(const UnoInterrupts &) = delete;
 
     void attach(avr_t *chip);
+    // simavr has reset the chip.
+    void restart();
 
 private:
     struct Enabled
@@ -31,5 +34,6 @@ private:
     void eepromReady();
 
     std::list<Enabled> all;
+    std::vector<avr_irq_t *> enables; // simavr's, of the bits that enable
     Enabled eeprom = {};
 };

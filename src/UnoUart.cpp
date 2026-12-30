@@ -9,13 +9,14 @@
 
 #include <avr_uart.h>
 
+#include "SpiShifter.h"
+#include "UartFormat.h"
 #include "UnoParts.h"
 
 // The bits of UCSR0A, UCSR0B and UCSR0C
-static constexpr uint8_t MPCM = 1 << 0, U2X = 1 << 1, UPE = 1 << 2, DOR = 1 << 3, FE = 1 << 4, UDRE = 1 << 5,
+static constexpr uint8_t MPCM = 1 << 0, U2X = UartFormat::U2X, UPE = 1 << 2, DOR = 1 << 3, FE = 1 << 4, UDRE = 1 << 5,
                          TXC = 1 << 6;
-static constexpr uint8_t TXB8 = 1 << 0, RXB8 = 1 << 1, UCSZ2 = 1 << 2, TXEN = 1 << 3, RXEN = 1 << 4;
-static constexpr uint8_t USBS = 1 << 3, UPM0 = 1 << 4, UPM1 = 1 << 5;
+static constexpr uint8_t TXB8 = 1 << 0, RXB8 = 1 << 1, TXEN = 1 << 3, RXEN = 1 << 4;
 static constexpr uint8_t UCPOL = 1 << 0, UCPHA = 1 << 1, UDORD = 1 << 2; // the last two, as an SPI master
 static constexpr int RXD = 0, TXD = 1, XCK = 4;                          // of port D
 
@@ -28,7 +29,7 @@ struct Uart
     avr_uart_t *regs;
     avr_ioport_t *port;
     LastingInterrupt ready, received; // UDRE and RXC
-    bool stopped;
+    ClockStop power;
 
     // The transmitter: what waits, and the bits that are going out.
     bool waiting, sending;
@@ -50,7 +51,7 @@ struct Uart
     uint32_t bitsIn;
 
     bool clockLevel; // of XCK, as a synchronous master
-    int half;        // of the 16 halves of a byte, as an SPI master
+    SpiShifter shift; // as an SPI master
 
     avr_t *avr() const { return io.avr; }
     uint8_t a() const { return avr()->data[regs->r_ucsra]; }
@@ -58,30 +59,28 @@ struct Uart
     uint8_t c() const { return avr()->data[regs->r_ucsrc]; }
     void setA(uint8_t value) const { avr_core_watch_write(avr(), regs->r_ucsra, value); }
 
-    int samples() const { return a() & U2X ? 8 : 16; } // of each bit
-    bool synchronous() const { return (c() >> 6) == 1; }
-    bool spiMaster() const { return (c() >> 6) == 3; }
+    UartFormat format() const
+    {
+        const uint16_t divider = avr_regbit_get(avr(), regs->ubrrl) | avr_regbit_get(avr(), regs->ubrrh) << 8;
+        return {a(), b(), c(), divider};
+    }
+    int samples() const { return format().samples(); }
+    bool synchronous() const { return format().synchronous(); }
+    bool spiMaster() const { return format().spiMaster(); }
     bool clocksItself() const { return (avr_ioport_ddr(port) >> XCK) & 1; } // XCK is its own
-    avr_cycle_count_t sampleCycles() const
-    {
-        return 1 + avr_regbit_get(avr(), regs->ubrrl) + ((uint32_t)avr_regbit_get(avr(), regs->ubrrh) << 8);
-    }
-    int dataBits() const { return b() & UCSZ2 ? 9 : 5 + ((c() >> 1) & 3); }
-    bool parity() const { return c() & UPM1; }
-    bool parityOf(uint32_t bits) const
-    {
-        bool odd = c() & UPM0;
-        for (; bits; bits &= bits - 1) odd = !odd;
-        return odd;
-    }
+    avr_cycle_count_t sampleCycles() const { return format().sampleCycles(); }
+    int dataBits() const { return format().dataBits(); }
+    bool parity() const { return format().parity(); }
+    bool parityOf(uint32_t bits) const { return format().parityOf(bits); }
 
+    void stopClock(const StopClock &request);
     void send(uint16_t data);
     void line(bool level) { avr_ioport_override(port, 0, TXD, true, level); }
     void endOfFrame();
     void connectClock();
     void clock(bool level);
     void spiStart(uint8_t data);
-    void spiPutBit(int number);
+    void spiPutBit();
     avr_cycle_count_t spiHalfDone(avr_cycle_count_t when);
     avr_cycle_count_t endOfBit(avr_cycle_count_t when);
     void releaseTransmitter();
@@ -89,10 +88,21 @@ struct Uart
     void startBit();
     avr_cycle_count_t look(avr_cycle_count_t when);
     void frameEnd(bool stop);
+    void makeRoom();
     void take(Received got);
     void showFirst();
     void stopReceiving();
 };
+
+avr_cycle_count_t onBitOut(avr_t *, avr_cycle_count_t when, void *param);
+avr_cycle_count_t onLook(avr_t *, avr_cycle_count_t when, void *param);
+avr_cycle_count_t onClockHalf(avr_t *, avr_cycle_count_t when, void *param);
+avr_cycle_count_t onSpiHalf(avr_t *, avr_cycle_count_t when, void *param);
+
+void Uart::stopClock(const StopClock &request)
+{
+    if (!strcmp(request.kind, io.kind)) power.handle(&io, request, {onBitOut, onLook, onClockHalf, onSpiHalf});
+}
 
 // -------------------------
 // TRANSMITTER
@@ -110,12 +120,8 @@ void Uart::send(uint16_t data)
         sending = true;
         return;
     }
-    const int bits = dataBits();
-    frameData = data & ((1 << bits) - 1);
-    frame = frameData << 1; // after the start bit
-    length = 1 + bits;
-    if (parity()) frame |= (uint32_t)parityOf(frameData) << length++;
-    for (int stops = c() & USBS ? 2 : 1; stops > 0; stops--) frame |= 1u << length++;
+    frameData = data & ((1 << dataBits()) - 1);
+    frame = format().frame(frameData, length);
     sending = true;
     bit = synchronous() ? -1 : 0;
     if (!synchronous()) line(false);
@@ -123,7 +129,7 @@ void Uart::send(uint16_t data)
 
 avr_cycle_count_t Uart::endOfBit(avr_cycle_count_t when)
 {
-    const avr_cycle_count_t end = when + samples() * sampleCycles();
+    const avr_cycle_count_t end = when + format().bitCycles();
     if (++bit < length)
     {
         line((frame >> bit) & 1);
@@ -209,7 +215,7 @@ void Uart::connectClock()
 // One edge sends a bit and the other one reads one.
 void Uart::clock(bool level)
 {
-    if (stopped || !synchronous()) return;
+    if (power.stopped || !synchronous()) return;
     if (level != (bool)(c() & UCPOL))
     {
         if (!sending) return;
@@ -229,11 +235,7 @@ void Uart::clock(bool level)
         receiving = true;
         bitIn = 1;
         bitsIn = 0;
-        if (count == 3)
-        {
-            count = 2;
-            lost = true;
-        }
+        makeRoom();
     }
     else if (bitIn <= dataBits() + parity())
     {
@@ -256,7 +258,7 @@ void onExternalClock(avr_irq_t *irq, uint32_t value, void *param)
 // SPI MASTER
 // -------------------------
 
-void Uart::spiPutBit(int number) { line((frameData >> (c() & UDORD ? number : 7 - number)) & 1); }
+void Uart::spiPutBit() { line(shift.nextOut(c() & UDORD)); }
 
 avr_cycle_count_t onSpiHalf(avr_t *, avr_cycle_count_t when, void *param) { return ((Uart *)param)->spiHalfDone(when); }
 
@@ -264,36 +266,32 @@ void Uart::spiStart(uint8_t data)
 {
     frameData = data;
     sending = true;
-    half = 0;
-    bitsIn = 0;
-    if (!(c() & UCPHA)) spiPutBit(0);
+    shift.out = data;
+    shift.start();
+    if (!(c() & UCPHA)) spiPutBit();
     avr_cycle_timer_register(avr(), sampleCycles(), onSpiHalf, this);
 }
 
 avr_cycle_count_t Uart::spiHalfDone(avr_cycle_count_t when)
 {
-    const bool phase = c() & UCPHA, leading = half % 2 == 0, takes = leading != phase;
-    const int number = half / 2;
-    if (takes) bitsIn |= (uint32_t)avr_ioport_level(port, RXD) << (c() & UDORD ? number : 7 - number);
+    const bool phase = c() & UCPHA, leading = shift.leading(), takes = shift.takes(phase);
+    if (takes) shift.take(avr_ioport_level(port, RXD), c() & UDORD);
     avr_ioport_override(port, 0, XCK, true, (bool)(c() & UCPOL) == !leading);
-    half++;
-    if (!takes)
-    {
-        if (half / 2 < 8) spiPutBit(half / 2);
-    }
+    shift.half++;
+    if (!takes && !shift.done()) spiPutBit();
     const avr_cycle_count_t end = when + sampleCycles();
-    if (half < 16) return end;
+    if (shift.half < 16) return end;
     if (b() & RXEN)
     {
-        if (count == 3) count = 2, lost = true;
-        take({(uint16_t)bitsIn, 0});
+        makeRoom();
+        take({shift.in, 0});
     }
     endOfFrame();
     if (!sending) return 0;
     // The one that waited: endOfFrame() has made a frame of it.
-    half = 0;
-    bitsIn = 0;
-    if (!phase) spiPutBit(0);
+    shift.out = frameData;
+    shift.start();
+    if (!phase) spiPutBit();
     return end;
 }
 
@@ -306,7 +304,7 @@ avr_cycle_count_t onLook(avr_t *, avr_cycle_count_t when, void *param) { return 
 void onReceivePin(avr_irq_t *irq, uint32_t value, void *param)
 {
     Uart &uart = *(Uart *)param;
-    if (irq->value && !value && !uart.stopped && !uart.receiving && (uart.b() & RXEN) && !uart.synchronous() &&
+    if (irq->value && !value && !uart.power.stopped && !uart.receiving && (uart.b() & RXEN) && !uart.synchronous() &&
         !uart.spiMaster())
         uart.startBit();
 }
@@ -337,12 +335,7 @@ avr_cycle_count_t Uart::look(avr_cycle_count_t when)
             receiving = false;
             return 0;
         }
-        // What was still waiting for a place in the buffer is written over.
-        if (count == 3)
-        {
-            count = 2;
-            lost = true;
-        }
+        makeRoom();
     }
     else if (bitIn <= dataBits() + parity()) bitsIn |= (uint32_t)level << (bitIn - 1);
     else
@@ -366,11 +359,19 @@ void Uart::frameEnd(bool stop)
     take(got);
 }
 
+// What was still waiting for a place in the buffer is written over.
+void Uart::makeRoom()
+{
+    if (count < 3) return;
+    count = 2;
+    lost = true;
+}
+
 void Uart::take(Received got)
 {
+    makeRoom();
     if (lost) got.errors |= DOR;
     lost = false;
-    if (count == 3) count = 2;
     buffer[count++] = got;
     showFirst();
 }
@@ -399,7 +400,7 @@ void Uart::stopReceiving()
 uint8_t onDataRead(avr_t *avr, avr_io_addr_t address, void *param)
 {
     Uart &uart = *(Uart *)param;
-    if (uart.count && !uart.stopped)
+    if (uart.count && !uart.power.stopped)
     {
         avr->data[address] = uart.buffer[0].data;
         uart.buffer[0] = uart.buffer[1];
@@ -414,7 +415,7 @@ uint8_t onDataRead(avr_t *avr, avr_io_addr_t address, void *param)
 void onByteIn(avr_irq_t *, uint32_t value, void *param)
 {
     Uart &uart = *(Uart *)param;
-    if (!uart.stopped && (uart.b() & RXEN))
+    if (!uart.power.stopped && (uart.b() & RXEN))
         uart.take({(uint16_t)(value & 0x1FF), (uint8_t)(value & UART_INPUT_FE ? FE : 0)});
 }
 
@@ -444,11 +445,6 @@ void onControlWrite(avr_t *avr, avr_io_addr_t address, uint8_t value, void *para
     uart.connectClock();
     // What is on its way still goes out.
     if ((before & ~value & TXEN) && !uart.sending) uart.releaseTransmitter();
-
-    // An interrupt switched on with its flag already up comes at once.
-    if (uart.a() & UDRE) uart.ready.set(true);
-    if (uart.count) uart.received.set(true);
-    if (uart.a() & TXC) avr_raise_interrupt(avr, &uart.regs->txc);
 }
 
 void onDividerWrite(avr_t *avr, avr_io_addr_t address, uint8_t value, void *param)
@@ -480,7 +476,8 @@ void onReset(avr_io_t *io)
     avr_cycle_timer_cancel(avr, onSpiHalf, &uart);
     uart.clockLevel = false;
     uart.port = portOf(avr, 'D');
-    uart.stopped = uart.waiting = uart.sending = uart.receiving = uart.lost = false;
+    uart.power.restart();
+    uart.waiting = uart.sending = uart.receiving = uart.lost = false;
     uart.count = 0;
     uart.samplingStart = 0;
     avr->data[uart.regs->r_ucsra] = UDRE;
@@ -491,33 +488,19 @@ void onReset(avr_io_t *io)
     avr_irq_register_notify(io->irq + UART_IRQ_INPUT, onByteIn, &uart);
 }
 
-int onRequest(avr_io_t *io, uint32_t request, void *param)
-{
-    if (request == STOP_CLOCK && !strcmp(((StopClock *)param)->kind, io->kind))
-        ((Uart *)io)->stopped = ((StopClock *)param)->stopped;
-    if (request == RELEASE) ((Released *)param)->emplace_back((Uart *)io);
-    return -1;
-}
-
 const char *const IRQ_NAMES[UART_IRQ_COUNT] = {"8<in", "8>out", ">xon", ">xoff"};
 
 } // namespace
 
 extern "C" void avr_uart_init(avr_t *avr, avr_uart_t *regs)
 {
-    Uart *uart = new Uart();
-    uart->io.kind = UART_KIND;
-    uart->io.irq_names = const_cast<const char **>(IRQ_NAMES);
-    uart->io.reset = onReset;
-    uart->io.ioctl = onRequest;
+    Uart *uart = makePart<Uart>(avr, UART_KIND, IRQ_NAMES, AVR_IOCTL_UART_GETIRQ(regs->name), UART_IRQ_COUNT, onReset);
     uart->regs = regs;
-    avr_register_io(avr, &uart->io);
     avr_register_vector(avr, &regs->rxc);
     avr_register_vector(avr, &regs->txc);
     avr_register_vector(avr, &regs->udrc);
     uart->received.attach(avr, &regs->rxc);
     uart->ready.attach(avr, &regs->udrc);
-    avr_io_setirqs(&uart->io, AVR_IOCTL_UART_GETIRQ(regs->name), UART_IRQ_COUNT, nullptr);
 
     avr_register_io_write(avr, regs->r_udr, onDataWrite, uart);
     avr_register_io_read(avr, regs->r_udr, onDataRead, uart);

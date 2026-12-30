@@ -15,6 +15,7 @@ void UnoInterrupts::attach(avr_t *chip)
     {
         avr_int_vector_t *vector = chip->interrupts.vector[i];
         avr_irq_t *enable = avr_iomem_getirq(chip, vector->enable.reg, nullptr, vector->enable.bit);
+        enables.push_back(enable);
         if (vector->vector == EE_READY)
         {
             eeprom = {chip, vector};
@@ -26,6 +27,14 @@ void UnoInterrupts::attach(avr_t *chip)
         all.push_back({chip, vector});
         avr_irq_register_notify(enable, onEnable, &all.back());
     }
+}
+
+// simavr only tells of a bit that changes, and keeps what it last saw of it
+// through a reset, which clears the registers.
+void UnoInterrupts::restart()
+{
+    for (avr_irq_t *enable : enables)
+        if (enable) enable->value = 0;
 }
 
 void UnoInterrupts::onEnable(avr_irq_t *, uint32_t enabled, void *param)

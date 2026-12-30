@@ -1,6 +1,5 @@
 // Copyright (C) 2026 Jaume Puig
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "UnoTimers.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -9,10 +8,13 @@
 #include <avr_ioport.h>
 #include <avr_timer.h>
 
+#include "Atmega328p.h"
 #include "UnoParts.h"
 
+using namespace m328p;
+
 // ATmega328P data space
-static constexpr avr_io_addr_t GTCCR = 0x43, ACSR = 0x50, PRR = 0x64, TCCR1C = 0x82, ASSR = 0xB6;
+static constexpr avr_io_addr_t GTCCR = 0x43, ACSR = 0x50, TCCR1C = 0x82, ASSR = 0xB6;
 static constexpr uint8_t PSRSYNC = 1 << 0, PSRASY = 1 << 1, TSM = 1 << 7; // of GTCCR
 static constexpr uint8_t ACIC = 1 << 2, AS2 = 1 << 5, ICES1 = 1 << 6;
 
@@ -109,6 +111,7 @@ struct Timer
     void tickAtEvent();
     void sync();
     avr_cycle_count_t nextEvent() const;
+    void stopClock(const StopClock &request);
     void schedule();
     void restartClock();
 
@@ -232,6 +235,20 @@ void Timer::schedule()
     else avr_cycle_timer_cancel(avr(), onEvent, this);
 }
 
+// The clock of a sleep mode, which stops the count where it is.
+void Timer::stopClock(const StopClock &request)
+{
+    if (strcmp(request.kind, number == 2 ? TIMER2_KIND : TIMER_KIND) || request.stopped == asleep) return;
+    if (request.stopped)
+    {
+        sync();
+        asleepSince = avr()->cycle;
+    }
+    else prescalerStart += avr()->cycle - asleepSince;
+    asleep = request.stopped;
+    schedule();
+}
+
 // The count stays, whatever the clock did before.
 void Timer::restartClock()
 {
@@ -297,7 +314,7 @@ void Timer::decode()
     onRisingEdge = clock & 1;
     divider = !clock ? 0 : external ? 1 : 1u << regs->cs_div[clock];
 
-    static constexpr uint8_t POWER_OFF[3] = {1 << 5, 1 << 3, 1 << 6}; // the bits of PRR
+    static constexpr uint8_t POWER_OFF[3] = {PRTIM0, PRTIM1, PRTIM2};
     const uint8_t held = number == 2 ? PSRASY : PSRSYNC;
     // Timer2 has no 32 kHz crystal on the UNO: its pins are those of the 16 MHz one.
     off = (data(PRR) & POWER_OFF[number]) || ((data(GTCCR) & TSM) && (data(GTCCR) & held)) ||
@@ -375,18 +392,10 @@ static int onFlagBit(avr_t *avr, uint8_t bit, uint8_t value, void *param)
     return 1;
 }
 
-// An interrupt switched on with its flag already up comes at once.
 static void onMaskWrite(avr_t *avr, avr_io_addr_t address, uint8_t value, void *param)
 {
-    Timer &timer = *(Timer *)param;
-    timer.sync();
-    const uint8_t before = avr->data[address];
+    ((Timer *)param)->sync(); // the flags, as they are when it is written
     avr_core_watch_write(avr, address, value);
-    avr_int_vector_t *const vectors[] = {&timer.regs->overflow, &timer.regs->icr, &timer.regs->comp[0].interrupt,
-                                         &timer.regs->comp[1].interrupt};
-    for (avr_int_vector_t *vector : vectors)
-        if (vector->vector && ((value & ~before) >> vector->enable.bit & 1) && avr_regbit_get(avr, vector->raised))
-            avr_raise_interrupt(avr, vector);
 }
 
 static void onReset(avr_io_t *io);
@@ -478,21 +487,12 @@ static const char *const IRQ_NAMES[TIMER_IRQ_COUNT] = {"8>pwm0", "8>pwm1", "8>pw
 
 extern "C" void avr_timer_init(avr_t *avr, avr_timer_t *regs)
 {
-    Timer *timer = new Timer();
-    timer->io.kind = "timer";
-    timer->io.irq_names = const_cast<const char **>(IRQ_NAMES);
-    timer->io.reset = onReset;
-    timer->io.ioctl = [](avr_io_t *io, uint32_t request, void *param) {
-        if (request == RELEASE) ((Released *)param)->emplace_back((Timer *)io);
-        return -1;
-    };
+    Timer *timer = makePart<Timer>(avr, TIMER_KIND, IRQ_NAMES, AVR_IOCTL_TIMER_GETIRQ(regs->name), TIMER_IRQ_COUNT, onReset);
     timer->regs = regs;
     timer->number = regs->name - '0';
     timer->max = regs->r_tcnth ? 0xFFFF : 0xFF;
-    avr_register_io(avr, &timer->io);
     avr_register_vector(avr, &regs->overflow);
     avr_register_vector(avr, &regs->icr);
-    avr_io_setirqs(&timer->io, AVR_IOCTL_TIMER_GETIRQ(regs->name), TIMER_IRQ_COUNT, nullptr);
 
     avr_register_io_write(avr, regs->wgm[0].reg, onControl, timer);
     avr_register_io_write(avr, regs->cs[0].reg, onControl, timer);
@@ -514,25 +514,4 @@ extern "C" void avr_timer_init(avr_t *avr, avr_timer_t *regs)
     avr_register_io_write(avr, regs->overflow.raised.reg, onFlagsWrite, timer);
     avr_register_io_bit_write(avr, regs->overflow.raised.reg, onFlagBit, timer);
     avr_register_io_write(avr, regs->overflow.enable.reg, onMaskWrite, timer);
-}
-
-void stopTimers(avr_t *avr, bool keepTimer2)
-{
-    eachTimer(avr, [&](Timer &timer) {
-        if (keepTimer2 && timer.number == 2) return;
-        timer.sync();
-        timer.asleep = true;
-        timer.asleepSince = avr->cycle;
-        timer.schedule();
-    });
-}
-
-void resumeTimers(avr_t *avr)
-{
-    eachTimer(avr, [&](Timer &timer) {
-        if (!timer.asleep) return;
-        timer.asleep = false;
-        timer.prescalerStart += avr->cycle - timer.asleepSince;
-        timer.schedule();
-    });
 }

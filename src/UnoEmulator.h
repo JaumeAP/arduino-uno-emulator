@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -17,6 +18,7 @@
 #include "UnoInterrupts.h"
 #include "UnoMeasurements.h"
 #include "UnoPins.h"
+#include "UnoReset.h"
 #include "UnoSerial.h"
 #include "UnoSleep.h"
 
@@ -137,7 +139,7 @@ public:
 
     // Called at power-on too.
     void onStart(std::function<void()> callback) { startCallback = std::move(callback); }
-    int restarts() const { return starts > 0 ? starts - 1 : 0; }
+    int restarts() const { return std::max(resetting.starts() - 1, 0); }
     // Stops the program where it is, as if in an endless loop, until the
     // watchdog restarts the board.
     void hang();
@@ -163,13 +165,9 @@ public:
     avr_t *chip() { return avr; }
 
 private:
-    // The bits of MCUSR
-    static constexpr uint8_t POWER_ON = 1, EXTERNAL_RESET = 2, BROWN_OUT = 4, WATCHDOG_RESET = 8;
-
     void started();
     void resetNow();
     void afterReset(avr_cycle_count_t cycle, uint8_t causes);
-    bool runInstruction();
 
     avr_t *avr = nullptr;
     UnoClock clock;
@@ -184,11 +182,7 @@ private:
     UnoBuses buses;
     std::function<void()> startCallback;
 
-    int starts = 0;
-    bool atStart = false;
-    uint8_t resetCauses = 0;
-    bool resetDue = false, noSupply = false, ramLost = false;
-    avr_cycle_count_t startsAt = 0; // the end of the last reset
+    UnoReset resetting;
     avr_flashaddr_t hungAt = 0;
     bool hung = false;
     uint8_t replaced[2] = {};
