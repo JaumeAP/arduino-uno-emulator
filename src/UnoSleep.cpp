@@ -51,7 +51,8 @@ bool UnoSleep::pass(avr_cycle_count_t limit)
         fallAsleep();
     }
 
-    passTime(avr, waking ? std::min(limit, awakeAt) : limit);
+    // Already woken from outside, between two runs: no time goes by first.
+    if (waking || avr->state != cpu_Running) passTime(avr, waking ? std::min(limit, awakeAt) : limit);
     if (avr->state == cpu_Running && !waking)
     {
         const bool noCrystal = mode == POWER_DOWN || mode == POWER_SAVE;

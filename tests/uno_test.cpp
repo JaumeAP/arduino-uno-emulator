@@ -354,6 +354,22 @@ int main(int argc, char **argv)
         check(fromLate == "ready\r\n1\r\n", "without a rate it waits", fromLate);
     }
 
+    // A pin that moves between two runs wakes the chip from power-down too.
+    {
+        UnoEmulator fresh(argv[1]);
+        std::string text;
+        fresh.onSerial([&](uint8_t byte) { text += (char)byte; });
+        fresh.runUntil(0.1);
+        text.clear();
+        fresh.sendSerial("d");
+        fresh.runUntil(0.2);
+        fresh.setPin(0, false);
+        fresh.runUntil(0.21);
+        fresh.setPin(0, true);
+        fresh.runUntil(1.2);
+        check(text == "awake\r\n", "a pin that moves between two runs wakes a chip asleep", text);
+    }
+
     bootloader(argv[1], argv[2]);
     serialPins(argv[1]);
 

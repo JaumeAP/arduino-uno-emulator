@@ -102,7 +102,7 @@ bool UnoEmulator::runUntil(double end)
 
         // The watchdog resets the chip by taking the place of avr->run.
         const avr_run_t run = avr->run;
-        if (avr->state == cpu_Sleeping)
+        if (avr->state == cpu_Sleeping || sleep.sleeping())
         {
             const bool canWake = sleep.pass(last);
             if (!canWake)
