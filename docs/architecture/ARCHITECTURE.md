@@ -38,6 +38,7 @@ flowchart TD
   `UnoParts` is what they share.
 - **patches/** corrects simavr's ADC, comparator, EEPROM, external interrupts, flash
   reads, interrupt response, ports, and the cycle in which loads and stores happen.
+  `tools/make-patches.sh` writes them from an edited simavr.
   `cmake/PatchSimavr.cmake` applies them when CMake fetches simavr.
 - **uno_emulator** is the library. `UnoEmulator` (`src/UnoEmulator.h`) is its
   interface: it loads the program, runs it, handles restarts and faults, and

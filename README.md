@@ -14,7 +14,8 @@ cmake -S . -B build && cmake --build build
 build/run-uno .pio/build/uno/firmware.hex --seconds 5 --low 4 --analog 0 2.5
 ```
 
-The first build downloads simavr at a fixed version and corrects it with the files in `patches/`.
+The first build downloads simavr at a fixed version and corrects it with the files in `patches/`;
+`tools/make-patches.sh` writes them again after an edit.
 `run-uno` with no arguments lists the other options, such as the EEPROM and the bootloader.
 
 ## Write a test
