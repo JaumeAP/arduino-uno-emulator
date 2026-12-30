@@ -1,7 +1,6 @@
 {
   "enabledPlugins": {
-    "architecture-skills@claude-architecture-skills": true,
-    "thermos@cursor-thermos": true
+    "architecture-skills@claude-architecture-skills": true
   },
   "extraKnownMarketplaces": {
     "claude-architecture-skills": {
