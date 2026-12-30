@@ -18,11 +18,20 @@ if(NOT AVR_INCLUDE)
 endif()
 
 include(FetchContent)
+# A patch that changes has to be applied again, and simavr compiled again.
+file(GLOB patches CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/patches/simavr-*.patch)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${patches})
+set(patches_hash "")
+foreach(patch ${patches})
+    file(SHA256 ${patch} hash)
+    string(APPEND patches_hash ${hash})
+endforeach()
+string(SHA256 patches_hash "${patches_hash}")
 FetchContent_Declare(simavr
     GIT_REPOSITORY https://github.com/buserror/simavr.git
     GIT_TAG f44723e8c42431136d5b4de81f789ded56d7e8fa # v1.8
     # What it does differently from the chip.
-    PATCH_COMMAND ${CMAKE_COMMAND} -DPATCHES=${CMAKE_CURRENT_LIST_DIR}/patches
+    PATCH_COMMAND ${CMAKE_COMMAND} -DPATCHES=${CMAKE_CURRENT_LIST_DIR}/patches -DHASH=${patches_hash}
         -P ${CMAKE_CURRENT_LIST_DIR}/cmake/PatchSimavr.cmake
     SOURCE_SUBDIR none) # it has no CMake of its own
 FetchContent_MakeAvailable(simavr)
