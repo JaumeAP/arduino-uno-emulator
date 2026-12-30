@@ -41,6 +41,7 @@ void UnoPins::restart()
 {
     // The restart cleared the pins, and simavr ignores a level it believes is
     // already there.
+    refreshing = true;
     for (int pin = 0; pin < PINS; pin++)
         if (driven[pin] && level(pin) != high[pin])
         {
@@ -48,6 +49,7 @@ void UnoPins::restart()
             avr_raise_irq(place.port->io.irq + place.bit, !high[pin]);
             avr_raise_irq(place.port->io.irq + place.bit, high[pin]);
         }
+    refreshing = false;
     for (int pin : COMPARATOR_PINS) tellComparator(pin);
     for (Watch &watch : watches) watch.look();
 }
@@ -81,7 +83,8 @@ void UnoPins::wire(int pin, double volts)
 {
     const bool before = level(pin); // and is there such a pin
     wired[pin] = volts;
-    const bool nowHigh = volts >= 0.6 * supply || (volts > 0.3 * supply && (driven[pin] ? high[pin] : before));
+    const bool nowHigh =
+        supply > 0 && (volts >= 0.6 * supply || (volts > 0.3 * supply && (driven[pin] ? high[pin] : before)));
     drive(pin, nowHigh);
     tellComparator(pin);
 }
@@ -165,7 +168,7 @@ bool UnoPins::hasPullUp(int pin) const
 void UnoPins::Watch::look()
 {
     const bool now = pins->level(pin);
-    if (now == last) return;
+    if (pins->refreshing || now == last) return;
     last = now;
     callback(now);
 }

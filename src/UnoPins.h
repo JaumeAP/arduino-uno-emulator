@@ -63,4 +63,5 @@ private:
     std::array<bool, 20> driven = {}, high = {};
     double supply = 5;
     bool serialTaken = false;
+    bool refreshing = false; // the wired levels are being given to simavr again
 };

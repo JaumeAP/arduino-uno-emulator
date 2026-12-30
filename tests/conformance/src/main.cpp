@@ -625,6 +625,36 @@ void setup()
     report("power_save_woken_by_timer2", woken[0]);
     report("extended_standby_woken_by_timer2", woken[1]);
 
+    // A low level asks for INT0 without raising its flag.
+    cli();
+    pinMode(2, OUTPUT);
+    digitalWrite(2, HIGH);
+    EIMSK = 0;
+    EICRA = 0;
+    EIFR = _BV(INTF0);
+    digitalWrite(2, LOW);
+    delayMicroseconds(4);
+    const uint8_t flagged = EIFR & _BV(INTF0);
+    pinMode(2, INPUT_PULLUP);
+    sei();
+    report("int0_low_level_flag", flagged);
+
+    // Fast PWM with the compare value at the top stays high.
+    pinMode(9, OUTPUT);
+    ICR1 = 999;
+    OCR1A = 999;
+    TCCR1A = _BV(COM1A1) | _BV(WGM11);
+    TCCR1B = _BV(WGM13) | _BV(WGM12) | _BV(CS11);
+    delay(5);
+    PCICR = 0;
+    PCMSK0 = _BV(PCINT1);
+    PCIFR = _BV(PCIF0);
+    delay(20);
+    report("fast_pwm_at_top_changes", PCIFR & _BV(PCIF0));
+    PCMSK0 = 0;
+    TCCR1B = 0;
+    TCCR1A = 0;
+
     mark("WDT");
     wdt_enable(WDTO_250MS);
     for (;;) {}

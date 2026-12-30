@@ -58,6 +58,8 @@ UnoEmulator::UnoEmulator(const std::string &hexFile)
     avr = avr_make_mcu_by_name("atmega328p");
     avr_init(avr);
     avr_load_firmware(avr, &firmware);
+    // simavr stops at an empty line: all that readHex accepted goes in.
+    for (const auto &[address, byte] : code) avr->flash[address] = byte;
     avr->fuse[0] = LOW_FUSE;
     avr->fuse[1] = HIGH_FUSE;
     avr->fuse[2] = EXTENDED_FUSE;

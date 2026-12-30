@@ -65,6 +65,13 @@ void loop()
         ADCSRA |= _BV(ADEN);
         break;
     }
+    case 'i': // asleep with the interrupts off: only the watchdog ends it
+        Serial.flush();
+        cli();
+        sleep_mode();
+        sei();
+        Serial.println(F("woke"));
+        break;
     case 't':
         ADMUX = _BV(REFS1) | _BV(REFS0) | 8;
         for (int i = 0; i < 2; i++)
