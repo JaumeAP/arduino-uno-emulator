@@ -277,6 +277,8 @@ int main(int argc, char **argv)
     check((answer = ask("o")) == "1\r\n", "analog comparator, higher", answer);
     board.setVoltage(7, 3);
     check((answer = ask("o")) == "0\r\n", "analog comparator, lower", answer);
+    board.setVoltage(14, 3);
+    check((answer = ask("u")) == "10\r\n", "ACME set with MUX3 set leaves no multiplexer", answer);
 
     check(abs(atoi((answer = ask("t")).c_str()) - 292) <= 2, "25 C", answer);
     board.setTemperature(85);

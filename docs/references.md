@@ -28,7 +28,7 @@ suites that can check an emulator. Links checked on 2026-12-30 unless marked
 |---|---|---|
 | The 32 kHz oscillator is inaccurate, and useless as system clock | A, B | no; the UNO has no 32 kHz crystal |
 | TWI slave: data setup time of the first bit after ACK may be too short | D | no |
-| Setting `ACME` with `MUX3` set turns all multiplexers off until `ACME` is cleared | A, B, D | no |
+| Setting `ACME` with `MUX3` set turns all multiplexers off until `ACME` is cleared | A, B, D | the comparator only: its negative input reads 0 V, a choice, as a floating input has no set value |
 
 The same document changes the reset delay of every clock choice from 14 CK to
 19 CK.

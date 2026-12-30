@@ -48,6 +48,23 @@ void loop()
     case 'w': EEPROM.write(7, 42); break;
     case 'k': Serial.println(EEPROM.read(7)); break;
     case 'o': Serial.println((ACSR >> ACO) & 1); break;
+    case 'u': // ACME set with MUX3 set, then an input below 8
+    {
+        ADCSRA &= ~_BV(ADEN);
+        ADMUX = 8;
+        ADCSRB = _BV(ACME);
+        ADMUX = 0;
+        delayMicroseconds(2);
+        const uint8_t off = (ACSR >> ACO) & 1;
+        ADCSRB = 0;
+        ADCSRB = _BV(ACME);
+        delayMicroseconds(2);
+        Serial.print(off);
+        Serial.println((ACSR >> ACO) & 1);
+        ADCSRB = 0;
+        ADCSRA |= _BV(ADEN);
+        break;
+    }
     case 't':
         ADMUX = _BV(REFS1) | _BV(REFS0) | 8;
         for (int i = 0; i < 2; i++)

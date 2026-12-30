@@ -18,7 +18,7 @@ cd "$src"
 
 # Each patch and its files, under simavr/sim/.
 list="
-acomp avr_acomp.c
+acomp avr_acomp.c avr_acomp.h
 adc avr_adc.c avr_adc.h
 core sim_core.c
 eeprom avr_eeprom.c
