@@ -381,6 +381,19 @@ int main(int argc, char **argv)
         std::remove("wdt.hex");
     }
 
+    // An event that changes the clock is still called once a period.
+    {
+        UnoEmulator fresh(argv[1]);
+        int calls = 0;
+        fresh.at(0.1, [&](double now) {
+            calls++;
+            if (calls == 1) fresh.setClockError(0);
+            return now + 0.01 < 1.1 ? now + 0.01 : -1;
+        });
+        fresh.runUntil(1.2);
+        check(abs(calls - 101) <= 1, "an event that sets the clock is called once per period", std::to_string(calls));
+    }
+
     bootloader(argv[1], argv[2]);
     serialPins(argv[1]);
 

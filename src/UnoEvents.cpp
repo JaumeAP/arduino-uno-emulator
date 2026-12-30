@@ -9,7 +9,8 @@
 
 void UnoEvents::reschedule()
 {
-    for (Scheduled &scheduled : events) schedule(scheduled);
+    for (Scheduled &scheduled : events)
+        if (&scheduled != calling) schedule(scheduled);
 }
 
 void UnoEvents::at(double time, Event event)
@@ -30,7 +31,9 @@ avr_cycle_count_t UnoEvents::onEvent(avr_t *, avr_cycle_count_t when, void *para
 {
     Scheduled &scheduled = *(Scheduled *)param;
     const UnoClock &clock = scheduled.owner->clock;
+    scheduled.owner->calling = &scheduled;
     scheduled.next = scheduled.event(clock.seconds(when));
+    scheduled.owner->calling = nullptr;
     if (scheduled.next < 0)
     {
         scheduled.event = nullptr;

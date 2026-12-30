@@ -38,6 +38,9 @@ private:
     static avr_cycle_count_t onEvent(avr_t *, avr_cycle_count_t when, void *param);
     void schedule(Scheduled &scheduled);
 
+    // The one that is being called: simavr takes its next time from the return.
+    Scheduled *calling = nullptr;
+
     const UnoClock &clock;
     avr_t *avr = nullptr;
     std::list<Scheduled> events;
