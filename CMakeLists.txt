@@ -69,7 +69,7 @@ target_compile_options(simavr PRIVATE $<IF:$<COMPILE_LANGUAGE:CXX>,-Wall,-w>)
 # After every other folder: the chip's headers, and not the C library's.
 target_compile_options(simavr PRIVATE "$<$<COMPILE_LANGUAGE:C>:SHELL:-idirafter \"${AVR_INCLUDE}\">")
 
-add_library(uno_emulator STATIC src/UnoEmulator.cpp src/HexFile.cpp src/UnoAdcTriggers.cpp
+add_library(uno_emulator STATIC src/UnoEmulator.cpp src/HexFile.cpp src/SimavrStep.cpp src/UnoAdcTriggers.cpp
     src/UnoBuses.cpp
     src/UnoClocks.cpp src/UnoEvents.cpp src/UnoInterrupts.cpp
     src/UnoMeasurements.cpp src/UnoPins.cpp src/UnoSerial.cpp src/UnoSleep.cpp)

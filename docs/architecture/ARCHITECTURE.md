@@ -26,7 +26,7 @@ flowchart TD
     lib -->|delegates| parts[UnoPins, UnoSerial, UnoEvents, UnoSleep, UnoClocks, UnoAdcTriggers, UnoInterrupts, UnoMeasurements, UnoBuses]
     lib -->|runs| sim[simavr static library, patched]
     sim -->|avr_timer_init, avr_uart_init, avr_spi_init, avr_twi_init| own[UnoTimers, UnoUart, UnoSpi, UnoTwi]
-    parts -->|stop and resume| own
+    parts -->|tell to stop and resume| own
     parts -->|IRQs, timers, registers| sim
     sketch[tests/sketch] -->|firmware.hex| t
 ```
@@ -35,7 +35,9 @@ flowchart TD
   timers, the serial port, the SPI and the TWI. They take the place of simavr's
   `avr_timer.c`, `avr_uart.c`, `avr_spi.c` and `avr_twi.c`, and are compiled into the
   simavr library, which calls them. The last three work bit by bit on the pins.
-  `UnoParts` is what they share.
+  `UnoParts` is what they share: how a part is made and how it stops its own timers.
+  `UartFormat` and `SpiShifter` hold the rules that two of them follow, and
+  `TwiMessageSlave` is the device that hears the TWI by messages.
 - **patches/** corrects simavr's ADC, comparator, EEPROM, external interrupts, flash
   reads, interrupt response, ports, and the cycle in which loads and stores happen.
   `tools/make-patches.sh` writes them from an edited simavr.
@@ -43,9 +45,13 @@ flowchart TD
 - **uno_emulator** is the library. `UnoEmulator` (`src/UnoEmulator.h`) is its
   interface: it loads the program, runs it, handles restarts and faults, and
   delegates to the parts below. They do not use each other, except where it says so.
+  `Atmega328p.h` holds the registers and bits that several of them need.
   - `UnoPins`: Arduino pin numbers to port registers, levels, voltages.
   - `UnoSleep`: what each sleep mode stops, by way of `UnoClocks`, and waking up.
   - `UnoClocks`: stops and resumes parts of the chip, for a sleep mode or for `PRR`.
+    Ours stop their own timers when told; it takes them from those of simavr.
+  - `UnoReset`: why the chip is to be reset, the supply, and the starts of the program.
+  - `SimavrStep`: one instruction of simavr, with its own ways put straight.
   - `UnoAdcTriggers`: starts conversions from timers, comparator and pin 2, if
     `UnoClocks` says that the ADC runs.
   - `UnoInterrupts`: interrupts enabled with their flag already up, and those that repeat.
@@ -74,9 +80,9 @@ and is replaced by the constructor.
 
 ### Running
 
-1. The constructor checks the file, loads it with `sim_setup_firmware`, fills
+1. The constructor reads the file once, puts it in the flash, fills
    RAM with a marker (`0xC5`, used by `untouchedRam`) and attaches the parts.
-2. `runUntil` calls `avr_run` one instruction at a time. While the chip sleeps
+2. `runUntil` calls `step()` one instruction at a time. While the chip sleeps
    (`UnoSleep::pass`) or is held in reset, it goes from one scheduled action to the next.
 3. It returns false when the program crashes or sleeps with interrupts off.
 
@@ -86,7 +92,7 @@ and is replaced by the constructor.
 sequenceDiagram
     participant R as runUntil
     participant S as simavr
-    R->>S: avr_run (watchdog) or avr_reset
+    R->>S: step() (watchdog) or avr_reset
     S-->>R: reset, cycle counter back to 0
     R->>R: afterReset(): restore cycle count and MCUSR
     R->>S: register events again, drive pins again
