@@ -52,6 +52,15 @@ static void report(const char *name, long value)
     Serial.flush();
 }
 
+// The same, with the name kept in flash: there is no room left in RAM.
+static void report(const __FlashStringHelper *name, long value)
+{
+    Serial.print(name);
+    Serial.print(' ');
+    Serial.println(value);
+    Serial.flush();
+}
+
 static void mark(const char *word)
 {
     Serial.println(word);
@@ -479,6 +488,97 @@ static void uartModes()
     report("uart_sync_slave_byte", slave);
 }
 
+// What is of the whole chip: the clock prescaler, MCUCR, the digital inputs,
+// the modes of the EEPROM and the sequence of the watchdog.
+static void chip()
+{
+    cli();
+    CLKPR = 3; // without CLKPCE first, nothing
+    const uint8_t ignored = CLKPR;
+    CLKPR = _BV(CLKPCE);
+    CLKPR = 3; // divided by 8
+    const uint8_t taken = CLKPR;
+    sei();
+    // The EEPROM keeps its own time: in one eighth of the cycles.
+    unsigned long t = micros();
+    eeprom_write_byte((uint8_t *)101, 1);
+    eeprom_busy_wait();
+    const unsigned long slow = micros() - t;
+    cli();
+    CLKPR = _BV(CLKPCE);
+    CLKPR = 0;
+    sei();
+    report(F("prescaler_without_enable"), ignored);
+    report(F("prescaler_divide_by_8"), taken);
+    report(F("prescaler_eeprom_write_us"), slow);
+
+    DDRD |= _BV(7); // pin 7 low, then an input with its pull-up turned off
+    PORTD &= ~_BV(7);
+    MCUCR = _BV(PUD);
+    DDRD &= ~_BV(7);
+    PORTD |= _BV(7);
+    delayMicroseconds(4);
+    report(F("pull_ups_off"), (PIND >> 7) & 1);
+    MCUCR = 0;
+    delayMicroseconds(4);
+    report(F("pull_ups_on"), (PIND >> 7) & 1);
+    PORTD &= ~_BV(7);
+
+    DDRC |= _BV(0);
+    PORTC |= _BV(0);
+    delayMicroseconds(4);
+    DIDR0 = _BV(ADC0D);
+    report(F("disabled_digital_input"), PINC & 1);
+    DIDR0 = 0;
+    report(F("enabled_digital_input"), PINC & 1);
+    PORTC &= ~_BV(0);
+    DDRC &= ~_BV(0);
+
+    // Erase only, and write only, which turns no 0 into a 1.
+    EEPROM.write(102, 0xF0);
+    eeprom_busy_wait();
+    cli();
+    EEAR = 102;
+    EEDR = 0x3C;
+    EECR = _BV(EEPM1);
+    EECR |= _BV(EEMPE);
+    EECR |= _BV(EEPE);
+    sei();
+    t = micros();
+    eeprom_busy_wait();
+    const unsigned long half = micros() - t;
+    report(F("eeprom_write_only"), EEPROM.read(102));
+    report(F("eeprom_write_only_us"), half);
+    cli();
+    EECR = _BV(EEPM0);
+    EECR |= _BV(EEMPE);
+    EECR |= _BV(EEPE);
+    sei();
+    eeprom_busy_wait();
+    report(F("eeprom_erase_only"), EEPROM.read(102));
+    EECR = 0;
+
+    cli();
+    wdt_reset();
+    WDTCSR = _BV(WDCE) | _BV(WDE);
+    const uint8_t armed = WDTCSR; // too slow to then turn it off within the four cycles
+    wdt_disable();
+    sei();
+    report(F("watchdog_enable_sequence"), (armed >> WDE) & 1);
+
+    cli();
+    MCUCR = _BV(IVSEL); // without IVCE first, nothing
+    const uint8_t unmoved = MCUCR;
+    MCUCR = _BV(IVCE);
+    MCUCR = _BV(IVSEL);
+    const uint8_t moved = MCUCR;
+    MCUCR = _BV(IVCE);
+    MCUCR = 0;
+    sei();
+    report(F("vectors_without_enable"), unmoved);
+    report(F("vectors_moved"), moved);
+}
+
 void setup()
 {
     Serial.begin(115200);
@@ -557,6 +657,7 @@ void setup()
     latency();
     twiSlave();
     uartModes();
+    chip();
     TCCR1A = _BV(WGM10);
     TCCR1B = _BV(CS11) | _BV(CS10);
     TCNT1 = 0;

@@ -26,6 +26,7 @@ extint avr_extint.c
 flash avr_flash.c
 interrupts sim_interrupts.c sim_interrupts.h
 io sim_io.c
+watchdog avr_watchdog.c
 ioport avr_ioport.c avr_ioport.h
 "
 

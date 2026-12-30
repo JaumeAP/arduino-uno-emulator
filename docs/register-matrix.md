@@ -15,13 +15,19 @@ core uses some that are not named.
 Fixed (`src/UnoRegisters.cpp`): reserved bits kept what was written to them in 33
 registers, `ADCL` and `ADCH` could be written, and writing 1 set a flag of `MCUSR`.
 
-Not fixed:
+Fixed after that (`src/UnoSystem.cpp` and `patches/`), and checked by
+`tests/conformance` and `tests/uno_test.cpp`: `CLKPR` now divides the clock;
+`PUD` turns the pull-ups off as soon as it is written; `IVSEL` and `IVCE` move the
+vectors; `DIDR0` and `DIDR1` turn digital inputs off; `EEPM1:0` choose erase only
+or write only; and writing `WDCE` with `WDE` leaves `WDE` set.
 
-- `CLKPR` does not change the clock.
-- `MCUCR`: `PUD` does not turn the pull-ups off, and `IVSEL` does not move the vectors.
-- `EECR`: `EEPM1:0` does not choose erase only or write only.
-- `OSCCAL` and `DIDR0`, `DIDR1` have no effect.
-- `WDTCSR`: writing `WDCE` and `WDE` together does not leave `WDE` set, as the data sheet says it does.
+Still different:
+
+- `OSCCAL` has no effect. The UNO runs on its resonator, and the register only
+  trims the internal oscillator, which times EEPROM writes by an amount that the
+  data sheet does not give.
+- A pin that `DIDR0` or `DIDR1` turns off still raises its pin change interrupt.
+- With `CLKPR` set, the start-up time on waking from sleep is not divided.
 
 ## Matrix
 
@@ -29,10 +35,10 @@ Not fixed:
 |---|---|---|---|---|
 | `DDRB` | 24 | 00 | FF | conformance |
 | `PORTB` | 25 | 00 | FF | conformance |
-| `DDRC` | 27 | 00 | 7F | not named |
-| `PORTC` | 28 | 00 | 7F | not named |
+| `DDRC` | 27 | 00 | 7F | conformance |
+| `PORTC` | 28 | 00 | 7F | conformance |
 | `DDRD` | 2A | 00 | FF | conformance |
-| `PORTD` | 2B | 00 | FF | not named |
+| `PORTD` | 2B | 00 | FF | conformance |
 | `TIFR0` | 35 | 00 | 00 | not named |
 | `TIFR1` | 36 | 00 | 00 | conformance |
 | `TIFR2` | 37 | 00 | 00 | conformance |
@@ -41,9 +47,9 @@ Not fixed:
 | `EIMSK` | 3D | 00 | 03 | conformance |
 | `GPIOR0` | 3E | 00 | FF | not named |
 | `EECR` | 3F | 00 | 3C | conformance |
-| `EEDR` | 40 | 00 | FF | not named |
-| `EEARL` | 41 | undefined | FF | not named |
-| `EEARH` | 42 | undefined | 03 | not named |
+| `EEDR` | 40 | 00 | FF | conformance |
+| `EEARL` | 41 | undefined | FF | conformance |
+| `EEARH` | 42 | undefined | 03 | conformance |
 | `GTCCR` | 43 | 00 | 83 | not named |
 | `TCCR0A` | 44 | 00 | F3 | not named |
 | `TCCR0B` | 45 | 00 | 0F | not named |
@@ -57,12 +63,12 @@ Not fixed:
 | `ACSR` | 50 | 00 | CF | sketch |
 | `SMCR` | 53 | 00 | 0F | not named |
 | `MCUSR` | 54 | 01 | 01 | conformance, sketch |
-| `MCUCR` | 55 | 00 | not tested: timed sequences (`BODS`, `IVCE`) | **not emulated**: `PUD`, `IVSEL` |
+| `MCUCR` | 55 | 00 | not tested: timed sequences (`BODS`, `IVCE`) | conformance |
 | `SPL` | 5D | FF | FF | not named |
 | `SPH` | 5E | 08 | not tested: the data sheet gives both 3 and 8 bits | not named |
 | `SREG` | 5F | 00 | FF | not named |
 | `WDTCSR` | 60 | 00 | not tested: timed sequence | conformance |
-| `CLKPR` | 61 | 00 | not tested: timed sequence | **not emulated** |
+| `CLKPR` | 61 | 00 | not tested: timed sequence | conformance |
 | `PRR` | 64 | 00 | EF | conformance |
 | `OSCCAL` | 66 | undefined | FF | **not emulated** |
 | `PCICR` | 68 | 00 | 07 | conformance, sketch |
@@ -78,8 +84,8 @@ Not fixed:
 | `ADCSRA` | 7A | 00 | EF | conformance, sketch |
 | `ADCSRB` | 7B | 00 | 47 | conformance, sketch |
 | `ADMUX` | 7C | 00 | EF | conformance, sketch |
-| `DIDR0` | 7E | 00 | 3F | **not emulated** |
-| `DIDR1` | 7F | 00 | 03 | **not emulated** |
+| `DIDR0` | 7E | 00 | 3F | conformance |
+| `DIDR1` | 7F | 00 | 03 | not named |
 | `TCCR1A` | 80 | 00 | F3 | conformance |
 | `TCCR1B` | 81 | 00 | DF | conformance |
 | `TCCR1C` | 82 | 00 | 00 | not named |

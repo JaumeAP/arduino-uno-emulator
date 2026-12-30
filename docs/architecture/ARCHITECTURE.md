@@ -39,8 +39,8 @@ flowchart TD
   `UartFormat` and `SpiShifter` hold the rules that two of them follow, and
   `TwiMessageSlave` is the device that hears the TWI by messages.
 - **patches/** corrects simavr's ADC, comparator, EEPROM, external interrupts, flash
-  reads, interrupt response, ports, single-bit writes, and the cycle in which loads
-  and stores happen.
+  reads, interrupt response and vectors, ports, single-bit writes, watchdog, and the
+  cycle in which loads and stores happen.
   `tools/make-patches.sh` writes them from an edited simavr.
   `cmake/PatchSimavr.cmake` applies them when CMake fetches simavr.
 - **uno_emulator** is the library. `UnoEmulator` (`src/UnoEmulator.h`) is its
@@ -52,6 +52,7 @@ flowchart TD
   - `UnoClocks`: stops and resumes parts of the chip, for a sleep mode or for `PRR`.
     Ours stop their own timers when told; it takes them from those of simavr.
   - `UnoRegisters`: the bits of the registers that a program cannot write.
+  - `UnoSystem`: `CLKPR`, `MCUCR` and the digital inputs that are turned off.
   - `UnoReset`: why the chip is to be reset, the supply, and the starts of the program.
   - `SimavrStep`: one instruction of simavr, with its own ways put straight.
   - `UnoAdcTriggers`: starts conversions from timers, comparator and pin 2, if

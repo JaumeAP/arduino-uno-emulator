@@ -31,7 +31,7 @@ private:
     };
     static void onWrite(avr_t *avr, avr_io_addr_t address, uint8_t value, void *param);
 
-    static constexpr int COUNT = 34;
+    static constexpr int COUNT = 32;
     static const Register REGISTERS[COUNT];
     Guard guards[COUNT] = {};
 };
