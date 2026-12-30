@@ -9,6 +9,7 @@
 
 #include <sim_avr.h>
 
+#include "UartFormat.h"
 #include "UnoClock.h"
 #include "UnoPins.h"
 
@@ -35,6 +36,7 @@ public:
 private:
     static avr_cycle_count_t onSample(avr_t *, avr_cycle_count_t when, void *param);
     void startBit();
+    UartFormat format() const; // that of the program
     double bitCycles() const;
     bool listening() const;
     static void onEnable(avr_irq_t *, uint32_t enabled, void *param);

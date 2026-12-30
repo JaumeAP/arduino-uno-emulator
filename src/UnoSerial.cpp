@@ -59,19 +59,8 @@ void UnoSerial::begin(avr_cycle_count_t delay)
 bool UnoSerial::nextFrame()
 {
     if (toSend.empty() || !listening()) return false;
-    const uint8_t format = avr->data[UCSR0C];
-    const int size = 5 + ((format >> 1) & 3);
-    const uint32_t data = toSend.front() & ((1u << size) - 1);
+    frame = format().frame(toSend.front(), bits);
     toSend.pop_front();
-    frame = data << 1; // after the start bit
-    bits = 1 + size;
-    if (format & 0x20)
-    {
-        bool parity = format & 0x10;
-        for (int bit = 0; bit < size; bit++) parity ^= (data >> bit) & 1;
-        frame |= (uint32_t)parity << bits++;
-    }
-    for (int stops = format & 8 ? 2 : 1; stops > 0; stops--) frame |= 1u << bits++;
     return true;
 }
 
@@ -116,8 +105,8 @@ void UnoSerial::startBit()
 avr_cycle_count_t UnoSerial::onSample(avr_t *, avr_cycle_count_t when, void *param)
 {
     UnoSerial &serial = *(UnoSerial *)param;
-    const uint8_t format = serial.avr->data[UCSR0C];
-    const int size = 5 + ((format >> 1) & 3);
+    const UartFormat format = serial.format();
+    const int size = format.dataBits();
     const bool level = serial.pins.level(FROM_CHIP);
     if (serial.sampled < 0 && level) // only noise
     {
@@ -125,7 +114,7 @@ avr_cycle_count_t UnoSerial::onSample(avr_t *, avr_cycle_count_t when, void *par
         return 0;
     }
     if (serial.sampled >= 0 && serial.sampled < size) serial.value |= level << serial.sampled;
-    if (++serial.sampled < size + (format & 0x20 ? 2 : 1))
+    if (++serial.sampled < size + (format.parity() ? 2 : 1))
     {
         serial.sampleTime += serial.sampleStep;
         return std::max<avr_cycle_count_t>(when + 1, (avr_cycle_count_t)llround(serial.sampleTime));
@@ -135,9 +124,10 @@ avr_cycle_count_t UnoSerial::onSample(avr_t *, avr_cycle_count_t when, void *par
     return 0;
 }
 
-double UnoSerial::baudRate() const
+UartFormat UnoSerial::format() const
 {
-    const int divider = avr->data[UBRR0L] | (avr->data[UBRR0L + 1] & 0x0F) << 8;
-    const bool doubleSpeed = avr->data[UCSR0A] & 2;
-    return clock.rate() / (doubleSpeed ? 8 : 16) / (divider + 1);
+    const uint16_t divider = avr->data[UBRR0L] | (avr->data[UBRR0L + 1] & 0x0F) << 8;
+    return {avr->data[UCSR0A], avr->data[UCSR0B], avr->data[UCSR0C], divider};
 }
+
+double UnoSerial::baudRate() const { return clock.rate() / format().bitCycles(); }

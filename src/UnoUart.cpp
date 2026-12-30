@@ -9,13 +9,13 @@
 
 #include <avr_uart.h>
 
+#include "UartFormat.h"
 #include "UnoParts.h"
 
 // The bits of UCSR0A, UCSR0B and UCSR0C
-static constexpr uint8_t MPCM = 1 << 0, U2X = 1 << 1, UPE = 1 << 2, DOR = 1 << 3, FE = 1 << 4, UDRE = 1 << 5,
+static constexpr uint8_t MPCM = 1 << 0, U2X = UartFormat::U2X, UPE = 1 << 2, DOR = 1 << 3, FE = 1 << 4, UDRE = 1 << 5,
                          TXC = 1 << 6;
-static constexpr uint8_t TXB8 = 1 << 0, RXB8 = 1 << 1, UCSZ2 = 1 << 2, TXEN = 1 << 3, RXEN = 1 << 4;
-static constexpr uint8_t USBS = 1 << 3, UPM0 = 1 << 4, UPM1 = 1 << 5;
+static constexpr uint8_t TXB8 = 1 << 0, RXB8 = 1 << 1, TXEN = 1 << 3, RXEN = 1 << 4;
 static constexpr uint8_t UCPOL = 1 << 0, UCPHA = 1 << 1, UDORD = 1 << 2; // the last two, as an SPI master
 static constexpr int RXD = 0, TXD = 1, XCK = 4;                          // of port D
 
@@ -58,22 +58,19 @@ struct Uart
     uint8_t c() const { return avr()->data[regs->r_ucsrc]; }
     void setA(uint8_t value) const { avr_core_watch_write(avr(), regs->r_ucsra, value); }
 
-    int samples() const { return a() & U2X ? 8 : 16; } // of each bit
-    bool synchronous() const { return (c() >> 6) == 1; }
-    bool spiMaster() const { return (c() >> 6) == 3; }
+    UartFormat format() const
+    {
+        const uint16_t divider = avr_regbit_get(avr(), regs->ubrrl) | avr_regbit_get(avr(), regs->ubrrh) << 8;
+        return {a(), b(), c(), divider};
+    }
+    int samples() const { return format().samples(); }
+    bool synchronous() const { return format().synchronous(); }
+    bool spiMaster() const { return format().spiMaster(); }
     bool clocksItself() const { return (avr_ioport_ddr(port) >> XCK) & 1; } // XCK is its own
-    avr_cycle_count_t sampleCycles() const
-    {
-        return 1 + avr_regbit_get(avr(), regs->ubrrl) + ((uint32_t)avr_regbit_get(avr(), regs->ubrrh) << 8);
-    }
-    int dataBits() const { return b() & UCSZ2 ? 9 : 5 + ((c() >> 1) & 3); }
-    bool parity() const { return c() & UPM1; }
-    bool parityOf(uint32_t bits) const
-    {
-        bool odd = c() & UPM0;
-        for (; bits; bits &= bits - 1) odd = !odd;
-        return odd;
-    }
+    avr_cycle_count_t sampleCycles() const { return format().sampleCycles(); }
+    int dataBits() const { return format().dataBits(); }
+    bool parity() const { return format().parity(); }
+    bool parityOf(uint32_t bits) const { return format().parityOf(bits); }
 
     void send(uint16_t data);
     void line(bool level) { avr_ioport_override(port, 0, TXD, true, level); }
@@ -110,12 +107,8 @@ void Uart::send(uint16_t data)
         sending = true;
         return;
     }
-    const int bits = dataBits();
-    frameData = data & ((1 << bits) - 1);
-    frame = frameData << 1; // after the start bit
-    length = 1 + bits;
-    if (parity()) frame |= (uint32_t)parityOf(frameData) << length++;
-    for (int stops = c() & USBS ? 2 : 1; stops > 0; stops--) frame |= 1u << length++;
+    frameData = data & ((1 << dataBits()) - 1);
+    frame = format().frame(frameData, length);
     sending = true;
     bit = synchronous() ? -1 : 0;
     if (!synchronous()) line(false);
@@ -123,7 +116,7 @@ void Uart::send(uint16_t data)
 
 avr_cycle_count_t Uart::endOfBit(avr_cycle_count_t when)
 {
-    const avr_cycle_count_t end = when + samples() * sampleCycles();
+    const avr_cycle_count_t end = when + format().bitCycles();
     if (++bit < length)
     {
         line((frame >> bit) & 1);

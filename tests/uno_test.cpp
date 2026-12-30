@@ -431,6 +431,26 @@ int main(int argc, char **argv)
         check(!fresh.pin(8), "a grounded pin is low without supply");
     }
 
+    // The computer uses the format and the rate that the registers say.
+    {
+        UnoEmulator fresh(argv[1]);
+        fresh.runUntil(0.1);
+        fresh.write(0xC1, fresh.read(0xC1) | 0x04); // UCSZ02: nine bits
+        double fall = -1, rise = -1;
+        fresh.onPin(0, [&](bool high) {
+            if (high) rise = fresh.seconds();
+            else if (fall < 0) fall = fresh.seconds();
+        });
+        const double bit = 1 / fresh.baudRate();
+        fresh.sendSerial("A");
+        fresh.runUntil(0.11);
+        check(std::abs((rise - fall) / bit - 10) < 0.2, "a frame of nine bits", std::to_string((rise - fall) / bit));
+        const double asynchronous = fresh.baudRate();
+        fresh.write(0xC2, fresh.read(0xC2) | 0x40); // UMSEL00: synchronous
+        check(std::abs(fresh.baudRate() / asynchronous - 4) < 0.01, "the rate of the synchronous mode",
+              std::to_string(fresh.baudRate()));
+    }
+
     bootloader(argv[1], argv[2]);
     serialPins(argv[1]);
 
