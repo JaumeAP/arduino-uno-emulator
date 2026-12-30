@@ -33,7 +33,7 @@ public:
     static constexpr int A0 = 14; // the pin numbers are Arduino's: 0 to 19
 
     // Throws std::runtime_error if the file cannot be read, or is not a whole
-    // .hex file.
+    // .hex file that fits in the flash.
     explicit UnoEmulator(const std::string &hexFile);
     ~UnoEmulator();
     UnoEmulator(const UnoEmulator &) = delete;
@@ -127,8 +127,9 @@ public:
     // watchdog restarts the board.
     void hang();
 
-    // Memory and registers, by their address in the data space.
-    uint8_t read(uint16_t address) const { return avr->data[address]; }
+    // Memory and registers, by their address in the data space, which ends at
+    // 0x8FF: past it, std::out_of_range.
+    uint8_t read(uint16_t address) const;
     void write(uint16_t address, uint8_t value);
 
     // -------------------------

@@ -27,6 +27,7 @@ static constexpr uint8_t SE = 1 << 0, WDE = 1 << 3;
 static constexpr double RESET_SECONDS = 0.065, BROWN_OUT_VOLTS = 2.7, BROWN_OUT_HYSTERESIS = 0.05;
 static constexpr uint8_t LOW_FUSE = 0xFF, HIGH_FUSE = 0xDE, EXTENDED_FUSE = 0xFD;
 static constexpr uint32_t BOOTLOADER_START = 0x7E00, FLASH_END = 0x8000;
+static constexpr uint16_t LAST_ADDRESS = 0x8FF; // of the data space
 // The RAM forgets, and the next start is a power-on.
 static constexpr double POWER_ON_VOLTS = 1.1;
 
@@ -40,9 +41,12 @@ static void doNotWait(avr_t *, avr_cycle_count_t) {}
 
 UnoEmulator::UnoEmulator(const std::string &hexFile)
 {
-    // simavr ends the whole program if it cannot read the file.
-    if (hexFile.size() < 4 || hexFile.substr(hexFile.size() - 4) != ".hex" || readHex(hexFile).empty())
-        throw std::runtime_error("not a .hex file: " + hexFile);
+    // simavr ends the whole program if it cannot read the file, or if what is in
+    // it does not fit.
+    const bool named = hexFile.size() >= 4 && hexFile.substr(hexFile.size() - 4) == ".hex";
+    const std::map<uint32_t, uint8_t> code = named ? readHex(hexFile) : std::map<uint32_t, uint8_t>();
+    if (code.empty()) throw std::runtime_error("not a .hex file: " + hexFile);
+    if (code.rbegin()->first >= FLASH_END) throw std::runtime_error("too big for the flash: " + hexFile);
 
     avr_global_logger_set(onlyErrors);
     elf_firmware_t firmware = {};
@@ -260,7 +264,14 @@ void UnoEmulator::hang()
     memcpy(avr->flash + hungAt, JUMP_TO_ITSELF, 2);
 }
 
+uint8_t UnoEmulator::read(uint16_t address) const
+{
+    if (address > LAST_ADDRESS) throw std::out_of_range("the data space ends at 0x8FF");
+    return avr->data[address];
+}
+
 void UnoEmulator::write(uint16_t address, uint8_t value)
 {
+    if (address > LAST_ADDRESS) throw std::out_of_range("the data space ends at 0x8FF");
     avr_core_watch_write(avr, address, value);
 }
